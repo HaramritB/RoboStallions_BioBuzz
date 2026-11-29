@@ -70,8 +70,10 @@ public class Robot {
     // Measured physical endpoints, clockwise-positive from the forward zero.
 
     public static final double TURRET_LIMIT_CLEARANCE_DEG = 0.0;
-    public static final int TURRET_MIN_TICKS = (int) Math.round(-270.0 * TURRET_TICKS_PER_DEG);
-    public static final int TURRET_MAX_TICKS = (int) Math.round(270.0 * TURRET_TICKS_PER_DEG);
+    //public static final int TURRET_MIN_TICKS = (int) Math.round(-270.0 * TURRET_TICKS_PER_DEG);
+    //public static final int TURRET_MAX_TICKS = (int) Math.round(270.0 * TURRET_TICKS_PER_DEG);
+    public static final int TURRET_MIN_TICKS = (int) Math.round(-825.0);
+    public static final int TURRET_MAX_TICKS = (int) Math.round(175.0);
     public static final double TURRET_MIN_DEG = TURRET_MIN_TICKS / TURRET_TICKS_PER_DEG;
     public static final double TURRET_MAX_DEG = TURRET_MAX_TICKS / TURRET_TICKS_PER_DEG;
     //public static final int TURRET_MEASURED_MIN_TICKS = 0;

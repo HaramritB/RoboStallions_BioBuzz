@@ -82,6 +82,7 @@ public final class RobotControlsRegression {
                     switch (method.getName()) {
                         case "setPower": power = (double) args[0]; return null;
                         case "setVelocity": velocity = (double) args[0]; return null;
+                        case "setMode": return null;
                         case "getPower": return power;
                         case "getVelocity": return velocity;
                         case "getCurrentPosition": return ticks;
@@ -215,8 +216,24 @@ public final class RobotControlsRegression {
         near(transmission.power, 0, "LT with a ball present is unchanged (it already stopped there)");
         robot.updateManualFeeder(true, -Robot.INTAKE_POWER); // X opens the gate: shooting
         check(robot.gateOpen, "X opened the gate");
-        near(transmission.power, -Robot.TRANSMISSION_INDEX_POWER, "With the gate open, RT keeps feeding even with a ball present");
+        near(transmission.power, -Robot.TRANSMISSION_SHOOT_POWER, "With the gate open, RT keeps feeding (at the shooting power) even with a ball present");
         robot.updateManualFeeder(true, 0); // close again
+
+        // Ball hold: RT/LT released, gate closed, ball seen -> intake inward at 0.15 (transmission unchanged).
+        near(Robot.INTAKE_BALL_HOLD_POWER, 0.15, "Ball-hold intake power is 0.15");
+        near(Robot.ballHoldIntake(0, false, true), -0.15, "Idle with a ball: intake keeps turning in at 0.15");
+        near(Robot.ballHoldIntake(0, false, false), 0, "Idle with no ball: intake stays off");
+        near(Robot.ballHoldIntake(0, true, true), 0, "Gate open: no ball hold");
+        near(Robot.ballHoldIntake(-1, false, true), -1, "RT held: full intake as before");
+        near(Robot.ballHoldIntake(1, false, true), 1, "LT held: outward as before");
+        check(!robot.gateOpen, "Gate closed for the ball-hold check");
+        robot.ballPresent = true;
+        robot.updateManualFeeder(false, 0);
+        near(intake.power, -0.15, "Original TeleOp: idle with a ball holds the intake at 0.15 inward");
+        near(transmission.power, 0, "...and the transmission stays off");
+        robot.ballPresent = false;
+        robot.updateManualFeeder(false, 0);
+        near(intake.power, 0, "No ball: the intake stops");
 
         check(restored.forgetCalibration(), "Clear calibration persistently");
         check(!restored.calibrated(), "Clear disables gate control immediately");
@@ -282,8 +299,46 @@ public final class RobotControlsRegression {
         distanceRobot.targetDistanceMeters = 1.62;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
         near(distanceRobot.targetRpm, 3235, "TeleOp uses distance even with an open gate and colored ball");
-        near(distanceShooter.velocity, 3235 * Robot.SHOOTER_TICKS_PER_REV / 60,
-                "Distance target reaches the motor velocity command");
+        near(distanceShooter.power, 1.0,
+                "Gate open and the flywheel far below target: the feeding controller drives full power");
+        check(distanceRobot.shooterFeedBoost && distanceRobot.shooterSoftwareControl, "Feeding boost is active");
+
+        // Feeding controller: thresholds sit above the ~43 RPM encoder step (enter 120 low, exit 60).
+        double tps = Robot.SHOOTER_TICKS_PER_REV / 60;
+        near(Robot.FEED_BOOST_ENTER_RPM, 120, "Boost enters 120 RPM low (more than two velocity steps)");
+        near(Robot.FEED_BOOST_EXIT_RPM, 60, "Boost exits within 60 RPM");
+        check(Robot.FEED_BOOST_EXIT_RPM > Robot.SHOOTER_RPM_STEP, "Exit threshold is above one velocity step");
+        distanceShooter.velocity = (3235 - 80) * tps; // 80 RPM low: still boosting (exits within 60)
+        distanceRobot.updateShooter(3235);
+        near(distanceShooter.power, 1.0, "Boost holds until the flywheel is within FEED_BOOST_EXIT_RPM");
+        distanceShooter.velocity = (3235 - 43) * tps; // one velocity step low: back to the F+P hold
+        distanceRobot.updateShooter(3235);
+        check(!distanceRobot.shooterFeedBoost, "Boost ends within FEED_BOOST_EXIT_RPM of target");
+        double hold = (Robot.SHOOTER_F * 3235 * tps + Robot.SHOOTER_P * 43 * tps) / 32767.0;
+        near(distanceShooter.power, hold, "The hold is the hub PIDF law (F*target + P*error) in software");
+        check(hold > 0.6 && hold < 0.8, "Hold power is about the feedforward plus a little P");
+        distanceShooter.velocity = (3235 - 86) * tps; // two velocity steps of jitter: no false boost
+        distanceRobot.updateShooter(3235);
+        check(!distanceRobot.shooterFeedBoost && distanceShooter.power < 1.0, "Reading jitter at target never triggers full power");
+        distanceShooter.velocity = (3235 - 300) * tps; // a ball just left: 300 RPM low
+        distanceRobot.updateShooter(3235);
+        check(distanceRobot.shooterFeedBoost && distanceShooter.power == 1.0, "A ball's RPM dip triggers full-power recovery");
+        distanceShooter.velocity = (3235 + 40) * tps; // overshoot after recovery
+        distanceRobot.updateShooter(3235);
+        check(!distanceRobot.shooterFeedBoost && distanceShooter.power < (Robot.SHOOTER_F * 3235 * tps) / 32767.0,
+                "Above target the hold power drops below the feedforward (P term negative)");
+
+        // Shooting feed: constant slower transmission power with the gate open, never stopped.
+        near(Robot.TRANSMISSION_SHOOT_POWER, 0.75, "Shooting feed power defaults to 0.75");
+        near(Robot.shootingFeedTransmission(-1, true), -Robot.TRANSMISSION_SHOOT_POWER, "Feeding through the open gate runs at the shooting power");
+        near(Robot.shootingFeedTransmission(-1, false), -1, "Gate closed (collecting) keeps full power");
+        near(Robot.shootingFeedTransmission(0.3, false), 0.3, "Backing balls off is unchanged");
+        near(Robot.shootingFeedTransmission(0, true), 0, "A stopped transmission is not started");
+        distanceRobot.gateOpen = false; // gate closed: back to the hub velocity PIDF
+        distanceShooter.velocity = 0;
+        distanceRobot.updateShooter(3235);
+        check(!distanceRobot.shooterSoftwareControl && !distanceRobot.shooterFeedBoost, "Gate closed returns to the hub PIDF");
+        near(distanceShooter.velocity, 3235 * tps, "Gate closed: the target reaches the hub velocity command");
         check(distanceRobot.shooterAtSpeed(), "Readiness uses the same distance target as the motor");
         distanceRobot.targetFresh = false;
         distanceRobot.targetVisible = true;

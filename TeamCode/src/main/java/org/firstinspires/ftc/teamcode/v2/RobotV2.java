@@ -16,6 +16,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.Position;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
+import org.firstinspires.ftc.teamcode.CameraPoseCorrector;
 import org.firstinspires.ftc.teamcode.FieldGeometry;
 import org.firstinspires.ftc.teamcode.Robot;
 import org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig;
@@ -78,6 +79,18 @@ public final class RobotV2 {
     public boolean odometryAim;
     public String relocalizeStatus = "not used";
     public String turretZeroSource = "INIT position";
+    /**
+     * Camera drift correction (2026-11-28): the Limelight (on the turret) corrects the odometry pose
+     * from the bearing to a CELL's tags; the turret still aims from the (corrected) pose every loop.
+     */
+    public final CameraPoseCorrector camera = new CameraPoseCorrector();
+    /** TeleOp camera diagnostics CSV (one row per fresh frame); null outside TeleOp. */
+    public CameraLogV2 cameraLog;
+    /** Raw Pinpoint pose before the camera correction. */
+    public double rawXIn = Double.NaN, rawYIn = Double.NaN, rawHeadingRad = Double.NaN;
+    private double lastRawX = Double.NaN, lastRawY = Double.NaN, lastRawMs = Double.NaN;
+    double rawSpeedInS = Double.NaN;
+    public double lastTagOffsetDeg = Double.NaN;
     /** Which of our HIVE's CELLS the turret aims at: the one on the robot's half of the field. */
     public boolean aimFarCell;
     private boolean aimCellChosen;
@@ -105,6 +118,8 @@ public final class RobotV2 {
     public String visionStatus = "not read";
     public int rawTagCount;
     private final List<HiveTargetV2.Tag> tags = new ArrayList<>();
+    /** Tags in the latest Limelight frame (camera log). */
+    List<HiveTargetV2.Tag> lastTags() { return tags; }
     private Robot.Alliance hiveAlliance;
 
     // Shooter.
@@ -139,6 +154,7 @@ public final class RobotV2 {
         turretZeroSource = robot.adoptCarriedTurretReference() ? "from AutoPath (backward)" : "INIT position";
         odometryAim = true;
         finishInit();
+        cameraLog = CameraLogV2.open();
     }
 
     /** Mechanisms only; Pedro owns the drivetrain (Auto). */
@@ -193,7 +209,7 @@ public final class RobotV2 {
      * robot pressed square into it. Heading snaps to the nearest 90 degrees.
      */
     public static double[] parkCornerPose(Robot.Alliance alliance, double headingRad) {
-        return FieldGeometry.parkCornerPose(headingRad); // Same corner for both alliances (same AutoPath).
+        return FieldGeometry.parkCornerPose(); // Same corner for both alliances, always facing the far wall.
     }
 
     /** Right stick click: reset the Pinpoint pose to the park corner, if plausibly there and stopped. */
@@ -202,6 +218,11 @@ public final class RobotV2 {
         double[] corner = parkCornerPose(robot.alliance, headingRad);
         double error = Math.hypot(corner[0] - xIn, corner[1] - yIn);
         double speed = Math.hypot(aim.chassisVxInS, aim.chassisVyInS);
+        double headingError = FieldGeometry.headingErrorFromFarWallDeg(headingRad);
+        if (headingError > FieldGeometry.RELOCALIZE_MAX_HEADING_ERROR_DEG) {
+            relocalizeStatus = String.format(Locale.US, "refused: face the far wall (heading off by %.0f deg)", headingError);
+            return false;
+        }
         if (error > RELOCALIZE_MAX_ERROR_IN) {
             relocalizeStatus = String.format(Locale.US, "refused: odometry %.0f in from the park corner", error);
             return false;
@@ -215,6 +236,11 @@ public final class RobotV2 {
                 error, corner[0], corner[1], Math.toDegrees(corner[2]));
         setPose(corner[0], corner[1], corner[2], omegaRadS, true);
         poseStatus = "RELOCALIZED";
+        aim.aimTrimDeg = 0; // A fresh pose starts without the driver's aim nudge.
+        camera.reset();     // ...and without a camera correction (the Pinpoint is now on truth).
+        rawXIn = corner[0]; rawYIn = corner[1]; rawHeadingRad = corner[2];
+        lastRawX = Double.NaN;
+        if (cameraLog != null) cameraLog.event("relocalize", this);
         return true;
     }
 
@@ -251,8 +277,18 @@ public final class RobotV2 {
             poseStatus = status.toString();
             return;
         }
-        setPose(pinpoint.getPosX(DistanceUnit.INCH), pinpoint.getPosY(DistanceUnit.INCH),
-                pinpoint.getHeading(AngleUnit.RADIANS),
+        rawXIn = pinpoint.getPosX(DistanceUnit.INCH);
+        rawYIn = pinpoint.getPosY(DistanceUnit.INCH);
+        rawHeadingRad = pinpoint.getHeading(AngleUnit.RADIANS);
+        double now = nowMs();
+        if (Double.isFinite(lastRawMs) && now > lastRawMs && Double.isFinite(lastRawX)) {
+            double moved = Math.hypot(rawXIn - lastRawX, rawYIn - lastRawY);
+            double dt = (now - lastRawMs) / 1000.0;
+            camera.predict(moved, dt);
+            rawSpeedInS = moved / dt;
+        }
+        lastRawX = rawXIn; lastRawY = rawYIn; lastRawMs = now;
+        setPose(camera.x(rawXIn), camera.y(rawYIn), camera.heading(rawHeadingRad),
                 pinpoint.getHeadingVelocity(UnnormalizedAngleUnit.RADIANS), true);
         poseStatus = poseValid ? "PINPOINT READY" : "PINPOINT INVALID SAMPLE";
     }
@@ -333,6 +369,51 @@ public final class RobotV2 {
         frameAgeMs = staleness + result.getCaptureLatency() + result.getTargetingLatency()
                 + result.getParseLatency();
         visionStatus = hive.bothCellsVisible ? "BOTH CELLS VISIBLE" : "HIVE CELL VISIBLE";
+        applyCameraFix();
+    }
+
+    /** Fresh frame of one CELL's tags while steady: correct the odometry pose from its bearing. */
+    private void applyCameraFix() {
+        if (!odometryAim || !frameFresh || !poseValid || hive.cell == HiveTargetV2.Cell.NONE) return;
+        double turretDegS = robot.turret != null ? robot.turret.getVelocity() / Robot.TURRET_TICKS_PER_DEG : 0;
+        int clusterId = clusterTagId(hive.cell, robot.alliance);
+        boolean far = CameraPoseCorrector.clusterIsFarCell(clusterId);
+        lastTagOffsetDeg = visionErrorDeg();
+        if (!CameraPoseCorrector.steadyEnough(rawSpeedInS, Math.toDegrees(omegaRadS), turretDegS, frameAgeMs)) {
+            camera.status = "waiting: moving too fast for a camera fix";
+            if (cameraLog != null) cameraLog.frame(this, clusterId, far, turretDegS, "moving");
+            return;
+        }
+        double[] landmark = FieldGeometry.tagLandmarkIn(visibleClusterIds(), far);
+        if (landmark == null) {
+            camera.status = "waiting: partial tag cluster";
+            if (cameraLog != null) cameraLog.frame(this, clusterId, far, turretDegS, "partial");
+            return;
+        }
+        boolean applied = camera.addBearing(rawXIn, rawYIn, rawHeadingRad, turretPhysicalDeg(), lastTagOffsetDeg,
+                FieldAimV2.TURRET_OFFSET_FORWARD_IN, landmark[0], landmark[1]);
+        if (applied) {
+            setPose(camera.x(rawXIn), camera.y(rawYIn), camera.heading(rawHeadingRad), omegaRadS, true);
+            poseStatus = "PINPOINT + CAMERA";
+        }
+        if (cameraLog != null) cameraLog.frame(this, clusterId, far, turretDegS, applied ? "fix" : "rejected");
+    }
+
+    /** Ids of the visible tags in the cluster HiveTargetV2 picked (the ones averaged into its tx). */
+    int[] visibleClusterIds() {
+        int[] ids = new int[tags.size()];
+        int n = 0;
+        for (HiveTargetV2.Tag t : tags) {
+            if (t != null && Double.isFinite(t.txDeg) && HiveTargetV2.cellOf(t.id, robot.alliance) == hive.cell) ids[n++] = t.id;
+        }
+        return java.util.Arrays.copyOf(ids, n);
+    }
+
+    /** First tag id of the cluster HiveTargetV2 picked (LOW/HIGH ids of our alliance's HIVE). */
+    static int clusterTagId(HiveTargetV2.Cell cell, Robot.Alliance alliance) {
+        boolean red = alliance == Robot.Alliance.RED;
+        boolean low = cell == HiveTargetV2.Cell.LOW_IDS;
+        return red ? (low ? 30 : 34) : (low ? 38 : 42);
     }
 
     /** One I2C read (distance) instead of color + distance. Drives the pollen LED. */
@@ -436,6 +517,7 @@ public final class RobotV2 {
         shooterReferenceF = referenceF;
         appliedF = Robot.compensatedShooterF(referenceF, batteryVolts);
         robot.shooter.setVelocityPIDFCoefficients(shooterP, Robot.SHOOTER_I, Robot.SHOOTER_D, appliedF);
+        robot.noteShooterPIDF(shooterP, appliedF);
         lastVoltageMs = Double.NEGATIVE_INFINITY;
     }
 
@@ -455,6 +537,7 @@ public final class RobotV2 {
         if (Double.isNaN(appliedF) || Math.abs(f - appliedF) > F_REWRITE_FRACTION * appliedF) {
             robot.shooter.setVelocityPIDFCoefficients(shooterP, Robot.SHOOTER_I, Robot.SHOOTER_D, f);
             appliedF = f;
+            robot.noteShooterPIDF(shooterP, f);
         }
     }
 
@@ -463,14 +546,20 @@ public final class RobotV2 {
     }
 
     /**
-     * Updates the filtered shot distance. With odometry aim (no Limelight on the robot since
-     * 2026-11-23) it is the odometry range to the aimed CELL only; camera frames are ignored.
+     * Updates the filtered shot distance. With tags in view it is the Limelight camera-to-tag distance,
+     * the same measure the RPM table was recorded with (2026-11-28); otherwise the odometry range to
+     * the aimed CELL converted to that measure (FieldGeometry.shotDistanceM).
      */
     public double updateShotDistance() {
-        double fresh = !odometryAim && frameFresh && Double.isFinite(hive.distanceM) ? hive.distanceM : Double.NaN;
+        double fresh = frameFresh && hive.cell != HiveTargetV2.Cell.NONE && Double.isFinite(hive.distanceM)
+                ? hive.distanceM : Double.NaN;
         double odometry = Double.NaN;
         if (aim.targetConfirmed() && poseValid) {
-            odometry = FieldGeometry.shotDistanceM(aim.rangeToTargetIn(xIn, yIn, headingRad));
+            double rangeIn = aim.rangeToTargetIn(xIn, yIn, headingRad);
+            odometry = FieldGeometry.shotDistanceM(rangeIn);
+            if (Double.isFinite(fresh) && Double.isFinite(rawSpeedInS) && rawSpeedInS < 6) {
+                FieldGeometry.learnShotHeight(fresh, rangeIn); // Calibrates the no-tag fallback.
+            }
         }
         shotDistanceM = distanceFilter.update(nowMs(), fresh, odometry);
         return shotDistanceM;
@@ -514,6 +603,12 @@ public final class RobotV2 {
             t.addData("Aim CELL", "%s half -> (%.1f, %.1f), %.1f in away", aimFarCell ? "FAR" : "START",
                     hiveXIn(), cellYIn(aimFarCell), aim.rangeToTargetIn(xIn, yIn, headingRad));
             t.addData("Relocalize", "right stick click at the park corner: %s", relocalizeStatus);
+            // Separate short line so it is never cut off: the field check for TAG_OFFSET_SIGN.
+            t.addData("Tag offset", "%s (nudge aim 4 deg right: should read about -4)",
+                    Double.isFinite(lastTagOffsetDeg) ? String.format(Locale.US, "%+.1f deg", lastTagOffsetDeg) : "--");
+            if (cameraLog != null) t.addData("Camera log", "%s (%d rows)", cameraLog.fileName, cameraLog.rows);
+            t.addData("Camera fix", "%s; correction %+.1f, %+.1f in, %+.1f deg; %d fixes, %d rejected",
+                    camera.status, camera.dxIn(), camera.dyIn(), camera.dHeadingDeg(), camera.fixes, camera.rejected);
         }
         t.addData("Turret power", "applied %+.2f (P %+.2f D %+.2f FF %+.2f S %+.2f) limit=%s",
                 robot.turretAppliedPower(), aim.pTerm, aim.dTerm, aim.velocityTerm, aim.staticTerm,
@@ -522,12 +617,17 @@ public final class RobotV2 {
                 aim.targetX(), aim.targetY(), aim.odometryOnly ? "fixed HIVE (odometry)"
                         : aim.targetConfirmed() ? "camera" : aim.targetIsGuess() ? "guess" : "hold",
                 aim.observationAgeMs()) : "none");
-        t.addData("Shot distance", "%s m (%s)", Double.isFinite(shotDistanceM)
-                ? String.format(Locale.US, "%.2f", shotDistanceM) : "--", distanceFilter.source);
+        t.addData("Shot distance", "%s m (%s); no-tag fallback height %.1f in (%d samples)", Double.isFinite(shotDistanceM)
+                ? String.format(Locale.US, "%.2f", shotDistanceM) : "--", distanceFilter.source,
+                FieldGeometry.shotHeightIn(), FieldGeometry.shotHeightSamples());
         t.addData("Shooter", "%s %.0f / %.0f RPM (base %.0f, trim %+.0f) %s", robot.shooterOn ? "ON" : "OFF",
                 robot.shooterRpm(), commandedRpm(), baseRpm, robot.rpmTrim, atSpeed() ? "AT SPEED" : "");
         t.addData("RPM error", "%+.1f RPM; at-speed band +/-%.0f RPM",
                 robot.shooterRpm() - commandedRpm(), atSpeedToleranceRpm);
+        t.addData("Flywheel control", "%s%s", robot.shooterFeedBoost ? "FEED BOOST (full power)"
+                        : robot.shooterSoftwareControl ? "FEED HOLD (F+P)" : "HUB PIDF",
+                Double.isFinite(robot.shooterCommandedPower) && robot.shooterSoftwareControl
+                        ? String.format(Locale.US, " %.2f", robot.shooterCommandedPower) : "");
         t.addData("Battery / F", "%.2f V / F=%.2f", batteryVolts, appliedF);
         t.addData("Shooter tune", "P=%.0f I=%.0f D=%.0f; reference F=%.2f at %.1f V",
                 shooterP, Robot.SHOOTER_I, Robot.SHOOTER_D, shooterReferenceF, Robot.SHOOTER_F_REFERENCE_VOLTS);

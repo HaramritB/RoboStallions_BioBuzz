@@ -167,6 +167,9 @@ the OpMode restarts, and `Robot.java` is the only place gains are stored.
    and makes/attempts. With a HIVE tag visible, click the **right stick** to log the current
    distance/RPM to `/sdcard/FIRST/biobuzz_shot_table.csv`; telemetry confirms the save.
    Use the displayed camera/tag distance consistently, not floor distance.
+   (Since 2026-11-28 the robot shoots from this same camera distance whenever the CELL's tags are
+   in view; without tags it converts the odometry floor range with a learned tag height, so keep
+   recording the camera distance.)
 6. Repeat at the three calibrated distances and your usual farther shooting spots, about every
    **0.3-0.5 m**. Outside 1.62 m, the current table clamps at 3235 RPM until you trim it.
 7. Add the measured points to `SHOOTER_DISTANCE_METERS` and `SHOOTER_DISTANCE_RPM` in
@@ -177,3 +180,38 @@ the OpMode restarts, and `Robot.java` is the only place gains are stored.
 
 V2 keeps the one-person drive/feed layout with the calibration additions above; the tuner has
 its own controls. Auto keeps its +/-50 RPM window.
+
+## Feeding controller (2026-11-24)
+
+Balls now arrive closer together, and the hub velocity PIDF (P = 180) only reaches full power about
+140 RPM below target and eases off below that, so the flywheel could not regain the last ~140 RPM
+before the next ball. The top DECODE teams (RevAmped, Meta^Infinity, Golden Dragons, BAYI RONG ZHEN)
+all recover with full power until the flywheel is nearly back to target, then a gentle hold.
+
+`Robot.updateShooter` now does that **whenever the gate is open** (AutoPath volleys and continuous
+feeding, TeleOp V2 X shooting, the original TeleOp's X gate):
+
+- more than `Robot.FEED_BOOST_ENTER_RPM` (120) below target -> **full power**, held until within
+  `Robot.FEED_BOOST_EXIT_RPM` (60) of target;
+- otherwise the hub's own law, F x target + P x error, computed in software with the same P and
+  (in V2, voltage-compensated) F that are on the hub, so the hold between shots is unchanged.
+
+**Thresholds are above the encoder step.** The 28-tick shooter encoder reads velocity in ~43 RPM
+steps. The first version (30 / 10 RPM) boosted on reading jitter right as the gate opened, so ball 1
+left ~85 RPM fast (run log 2026-11-25).
+
+**Slower shooting feed (2026-11-25).** At full transmission power the four balls left ~70 ms apart
+and the single-motor flywheel fell from 3257 to ~2400 RPM, so balls 2-4 went short. Stopping the
+transmission between balls risks breaking the gate with balls loaded, so instead, whenever the gate is
+open (shooting), the transmission runs at the constant `Robot.TRANSMISSION_SHOOT_POWER` (0.75, team-tuned; was 0.5) - never
+stopped - which spaces the balls so the flywheel recovers between them. Collecting with the gate
+closed stays at full power (1.0). AutoPath's volley 1/3 feed window is 1.6 s (was 1.25 s) to fit the
+slower feed. Tune `TRANSMISSION_SHOOT_POWER` until all balls fly alike: lower if later balls are still
+short, higher if volleys take too long.
+
+With the gate closed the hub velocity PIDF runs exactly as before. `Robot.FEED_BOOST_ENABLED = false`
+turns the feeding controller off. TeleOp V2 telemetry shows `Flywheel control` (HUB PIDF / FEED BOOST /
+FEED HOLD); the AutoPath run log has `shooter_rpm, shooter_target_rpm, shooter_mode, shooter_power`.
+Tuning: if shots right after a recovery go long (overshoot), raise `FEED_BOOST_EXIT_RPM`; keep both
+boost thresholds above ~43 RPM (one velocity reading step). Flywheel Tuning still uses only the hub PIDF.
+

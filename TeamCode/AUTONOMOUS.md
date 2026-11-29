@@ -17,6 +17,39 @@ speed except the two that drive into balls: **path 2** (into the four wall balls
 **path 7** (FLOWER intake), which use 35% / 18 in/s. AutoPath (Drive Only) uses the same
 speeds so it rehearses the real run.
 
+**Camera drift correction (2026-11-28).** The Limelight is back on the turret, but only to correct
+odometry drift, the way top teams combine the two: odometry still drives the aim every loop, and the
+camera corrects the pose estimate (Meta^Infinity blends camera fixes into x/y with a Kalman filter and
+keeps the offset; RevAmped's Kalman filter uses the bearing to a landmark, which suits a turret camera).
+`CameraPoseCorrector` keeps a correction (dx, dy, dHeading) on top of the raw odometry. Each fresh
+frame of one CELL's tag cluster, taken while the chassis and turret are slow, gives the bearing to that
+CELL (turret angle + tag offset); only the bearing is used (no camera distance). AUDIENCE clusters
+(blue 38-41, red 34-37) are the far CELL, SCORING clusters (blue 42-45, red 30-33) the START-side CELL
+(audience at the far wall). Frames more than 12 deg off the corrected pose are rejected; the correction
+stays when tags leave view; a re-localize clears it. It runs in TeleOp V2 and AutoPath (aim and shot
+distance only; Pedro's path following is untouched). Telemetry: `Camera fix` (V2) or the
+Shooter/aiming line (AutoPath); the AutoPath run log has `cam_dx_in, cam_dy_in, cam_dheading_deg,
+cam_fixes`. **Field check:** with auto-aim on, nudge the aim 4 deg right (D-pad); the `Camera fix` tag
+offset must read about -4. If it reads +4, set `CameraPoseCorrector.TAG_OFFSET_SIGN = -1`.
+
+**Shot distance with the camera back (2026-11-28).** The RPM table was recorded with the Limelight's
+straight-line camera-to-tag distance, so with tags in view the shot uses that distance again (V2: the
+chosen CELL's tags through the median/hold filter; AutoPath: the nearest tag, median of 5). Without tags
+the odometry floor range is converted to the same measure with the tag height above the camera
+(`FieldGeometry.SHOT_HEIGHT_IN`, default 40 in), which is learned automatically whenever a camera distance
+and an odometry range are available together while slow. V2 telemetry shows the fallback height and
+sample count on the `Shot distance` line.
+
+**Measured tag layout (2026-11-28 camera log).** A TeleOp V2 test drive after a park-corner re-localize
+(camera log `camera_<millis>.csv` in `FIRST/java/src/Datalogs`) was triangulated: tag offset sign +1 and
+turret zero/scale are right (0.35 deg rms), but each CELL's four tags sit in a 9 in row on the CELL's
+outer face (blue far tags 38-41 at x = 60.7, 58.2, 54.4, 51.8, y = 85.1), not at the CELL center. The old
+filter used the CELL center, so a frame showing one edge tag dragged the pose up to 17 in. The filter now
+uses the measured position of the visible tags (`FieldGeometry.tagLandmarkIn`); clusters without
+measured tags are used only with all four tags in view. Our HIVE x is the tag center, 56.3 in
+(`FieldGeometry.HIVE_X_MEASURED_OFFSET_IN = -1.45`; set it to 0 for the manual estimate), and the camera
+fix gates are tighter (10 in/s, 30 deg/s turn, 15 deg/s turret).
+
 **No Limelight (2026-11-23).** The camera is no longer on the robot. With the Pedro pose, AutoPath
 aims the turret purely from odometry at our HIVE's CELL on the robot's half of the field (official
 BIOBUZZ geometry in `FieldGeometry`: HIVE structure centered, HIVES 25.5 in apart, CELLS 18.84 in
@@ -151,7 +184,7 @@ so one bad Limelight frame cannot change the shot, and holds that distance for u
 missing frames before using the 3215 no-tag default. Once the gate opens, latch that RPM for
 the stationary burst. No fixed 4000 RPM/color-based shooting target replaces the measured table.
 
-AutoPath commands the `flower` servo OFF as soon as INIT is pressed (and again at START). It stays
+AutoPath commands the flower ramp servos (`flowerLeft`, and `flowerRight` mirrored as `1 - position`) OFF as soon as INIT is pressed (and again at START). It stays
 OFF through path 5, volley 2 and path 6, deploys ON right before path 7,
 stays ON through path 7 and the FLOWER pickup, and stays ON for the final volley shot from the FLOWER; only the end of the OpMode
 retracts it. The end of the OpMode, STOP or a failure also retracts it. FlowerLever shares TeleOp's ON=0.5/OFF=0.145 positions and

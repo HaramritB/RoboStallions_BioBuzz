@@ -3,8 +3,6 @@ package org.firstinspires.ftc.teamcode;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.Gamepad;
-import com.qualcomm.robotcore.hardware.PwmControl;
-import com.qualcomm.robotcore.hardware.Servo;
 
 /** Shared competition controls for the separately registered Blue and Red TeleOps. */
 public abstract class BioBuzzTeleOp extends LinearOpMode {
@@ -29,7 +27,7 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
         int operatorNumber = single ? 1 : 2;
         Robot robot = new Robot();
         robot.init(hardwareMap, false);
-        Servo flower = hardwareMap.get(Servo.class, "flower");
+        FlowerLever flower = FlowerLever.map(hardwareMap); // flowerLeft + flowerRight (mirrored)
         boolean flowerOn = false;
         commandFlower(flower, false); // Flower OFF as soon as INIT is pressed.
         // Override any alliance inherited from Auto or a previously run OpMode.
@@ -52,9 +50,7 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
 
             robot.updateSensors();
             // Keep the INIT OFF command powered if the hub dropped the servo PWM.
-            if (flower instanceof PwmControl && !((PwmControl) flower).isPwmEnabled()) {
-                commandFlower(flower, false);
-            }
+            flower.refresh();
 
             telemetry.addLine("===== BIOBUZZ INIT =====");
 
@@ -115,9 +111,7 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
                     commandFlower(flower, flowerOn);
                 }
                 // Servo PWM normally holds between commands; restore it if necessary.
-                if (flower instanceof PwmControl && !((PwmControl) flower).isPwmEnabled()) {
-                    commandFlower(flower, flowerOn);
-                }
+                flower.refresh();
 
                 // =====================================
                 // DRIVER 1: DRIVING
@@ -480,8 +474,8 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
                 : robot.ballPresent ? "GREEN: pollen detected" : "RED: no pollen detected");
     }
 
-    private void commandFlower(Servo flower, boolean on) {
-        FlowerLever.command(flower, on);
+    private void commandFlower(FlowerLever flower, boolean on) {
+        flower.setDeployed(on);
     }
 
     private void addShooterDistanceTelemetry(Robot robot) {

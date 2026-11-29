@@ -8,14 +8,17 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 
-/** Positions the flower lever only; never commands a startup angle. */
+/**
+ * Finds the flower-ramp endpoints for the two mirrored servos (flowerLeft, flowerRight). Nothing
+ * moves during INIT; on START both servos go to 0.5 (the horn-mounting center). Jogging moves the
+ * left servo's command and the right servo always gets 1 - that, so they turn opposite ways.
+ */
 @TeleOp(name = "Flower Calibration", group = "Test")
 public class FlowerCalibration extends LinearOpMode {
     public static final String PREFERENCES = "biobuzz_flower_calibration_v1";
     private static final double NORMAL_STEP = 0.05;
     private static final double FINE_STEP = 0.005;
-    private Servo flower;
-    private PwmControl pwm;
+    private Servo left, right;
     private SharedPreferences preferences;
     private double command = Double.NaN;
     private double markedOn = Double.NaN;
@@ -26,15 +29,17 @@ public class FlowerCalibration extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        flower = hardwareMap.get(Servo.class, "flower");
-        if (!(flower instanceof PwmControl)) {
-            telemetry.addLine("Configure flower as a Servo on a REV Hub for per-port PWM control.");
+        left = hardwareMap.tryGet(Servo.class, FlowerLever.LEFT_NAME);
+        if (left == null) left = hardwareMap.tryGet(Servo.class, FlowerLever.LEGACY_NAME);
+        right = hardwareMap.tryGet(Servo.class, FlowerLever.RIGHT_NAME);
+        if (left == null && right == null) {
+            telemetry.addLine("Configure \"" + FlowerLever.LEFT_NAME + "\" and \"" + FlowerLever.RIGHT_NAME
+                    + "\" as Servo on REV hub servo ports.");
             telemetry.addLine("No position was commanded.");
             telemetry.update();
             waitForStart();
             return;
         }
-        pwm = (PwmControl) flower;
         release();
         preferences = hardwareMap.appContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
         savedOn = preferences.getFloat("on", Float.NaN);
@@ -46,6 +51,10 @@ public class FlowerCalibration extends LinearOpMode {
                 show();
                 telemetry.update();
                 idle();
+            }
+            if (opModeIsActive()) {
+                move(FlowerLever.CENTER_POSITION);
+                status = "Both servos at 0.5 (center). Mount the horns here, then jog to find ON/OFF.";
             }
             while (opModeIsActive()) {
                 boolean a = gamepad1.aWasPressed();
@@ -62,7 +71,7 @@ public class FlowerCalibration extends LinearOpMode {
                     status = "PWM OFF. Command reference again before jogging or recalling.";
                 } else if (a && gamepad1.left_bumper && !gamepad1.right_bumper) {
                     move(0.5);
-                    status = "Reference 0.5000 commanded. Attach lever with clearance to move.";
+                    status = "Both servos at 0.5 (center). Mount the horns here.";
                 } else if (gamepad1.right_bumper && (left != right)) {
                     if (Double.isFinite(command)) {
                         double step = gamepad1.left_bumper ? FINE_STEP : NORMAL_STEP;
@@ -111,21 +120,25 @@ public class FlowerCalibration extends LinearOpMode {
 
     private void move(double position) {
         command = Math.max(0, Math.min(1, position));
-        flower.setPosition(command);
-        pwm.setPwmEnable();
+        FlowerLever.command(left, command);
+        FlowerLever.command(right, FlowerLever.mirrored(command));
     }
 
     private void release() {
-        pwm.setPwmDisable();
+        if (left instanceof PwmControl) ((PwmControl) left).setPwmDisable();
+        if (right instanceof PwmControl) ((PwmControl) right).setPwmDisable();
         command = Double.NaN;
+    }
+
+    private static boolean pwmOn(Servo s) {
+        return s != null && (!(s instanceof PwmControl) || ((PwmControl) s).isPwmEnabled());
     }
 
     private void holdPosition() {
         // Servo PWM normally persists between commands. Restore it if it was disabled
         // while a hold is requested; releasing invalidates command so B stays released.
-        if (Double.isFinite(command) && !pwm.isPwmEnabled()) {
-            flower.setPosition(command);
-            pwm.setPwmEnable();
+        if (Double.isFinite(command) && ((left != null && !pwmOn(left)) || (right != null && !pwmOn(right)))) {
+            move(command);
         }
     }
 
@@ -136,25 +149,29 @@ public class FlowerCalibration extends LinearOpMode {
     }
 
     private void show() {
-        telemetry.addLine("FLOWER CALIBRATION - GAMEPAD 1");
+        telemetry.addLine("FLOWER CALIBRATION - GAMEPAD 1 (two mirrored servos)");
         telemetry.addData("Status", status);
-        telemetry.addLine("LB+A: command 0.5000 reference, with linkage freed first.");
+        telemetry.addLine("START / LB+A: both servos to 0.5 (center) to mount the horns.");
+        telemetry.addLine("Values below are the LEFT servo; the right always gets 1 - left.");
         telemetry.addLine("RB + D-pad left/right: -/+0.05 per press; add LB for 0.005.");
         telemetry.addLine("X: mark ON; Y: mark OFF; A: save BOTH; B: release PWM.");
         telemetry.addLine("RB + D-pad up/down: recall saved ON/OFF after establishing reference.");
         telemetry.addData("Current command", Double.isFinite(command)
-                ? String.format(java.util.Locale.US, "%.4f", command) : "unknown / PWM off");
+                ? String.format(java.util.Locale.US, "left %.4f / right %.4f", command, FlowerLever.mirrored(command))
+                : "unknown / PWM off");
         telemetry.addData("Marked (not yet saved)", "ON=%.4f OFF=%.4f", markedOn, markedOff);
         telemetry.addData("Saved endpoints", validPair(savedOn, savedOff)
                 ? String.format(java.util.Locale.US, "ON=%.4f OFF=%.4f", savedOn, savedOff) : "none");
-        telemetry.addData("TeleOp / Auto endpoints", "ON=%.4f OFF=%.4f (shared code constants)",
+        telemetry.addData("TeleOp / Auto endpoints", "ON=%.4f OFF=%.4f left (FlowerLever constants)",
                 FlowerLever.DEPLOYED_POSITION, FlowerLever.RETRACTED_POSITION);
-        telemetry.addData("Flower hardware", "port %d; %s", flower.getPortNumber(), flower.getConnectionInfo());
+        telemetry.addData("Left servo", left == null ? "MISSING: configure " + FlowerLever.LEFT_NAME
+                : "port " + left.getPortNumber() + "; " + left.getConnectionInfo());
+        telemetry.addData("Right servo", right == null ? "MISSING: configure " + FlowerLever.RIGHT_NAME
+                : "port " + right.getPortNumber() + "; " + right.getConnectionInfo());
         telemetry.addData("Position hold", Double.isFinite(command) ? "ACTIVE until B or STOP" : "RELEASED");
-        telemetry.addData("PWM signal", pwm.isPwmEnabled() ? "ENABLED" : "DISABLED");
+        telemetry.addData("PWM signal", "left %s / right %s", left == null ? "-" : pwmOn(left) ? "ENABLED" : "DISABLED",
+                right == null ? "-" : pwmOn(right) ? "ENABLED" : "DISABLED");
         telemetry.addLine("PWM status does not measure servo supply voltage or current.");
-        PwmControl.PwmRange range = pwm.getPwmRange();
-        telemetry.addData("Configured PWM range", "%.0f to %.0f us", range.usPulseLower, range.usPulseUpper);
         telemetry.addLine("Command values are not measured shaft angles. STOP releases PWM.");
     }
 }

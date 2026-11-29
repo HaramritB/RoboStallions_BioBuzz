@@ -47,10 +47,26 @@ public final class V2Regression {
         odometryOnlyAim();
         parkCornerRelocalize();
         carriedTurretZero();
+        cameraDriftCorrection();
         System.out.println("Passed " + checks + " V2 regression checks.");
     }
 
     static void onePersonControls() {
+        near(BioBuzzTeleOpV2.adjustedShootFeedPower(0.5, false, true), 0.55, 1e-9, "LB + D-pad right: feed speed +0.05");
+        near(BioBuzzTeleOpV2.adjustedShootFeedPower(0.5, true, false), 0.45, 1e-9, "LB + D-pad left: feed speed -0.05");
+        near(BioBuzzTeleOpV2.adjustedShootFeedPower(0.05, true, false), 0.05, 1e-9, "Feed speed never goes below 0.05");
+        near(BioBuzzTeleOpV2.adjustedShootFeedPower(1.0, false, true), 1.0, 1e-9, "Feed speed never goes above 1.0");
+        double p = 0.5; for (int i = 0; i < 3; i++) p = BioBuzzTeleOpV2.adjustedShootFeedPower(p, false, true);
+        near(p, 0.65, 1e-12, "Repeated taps stay on clean 0.05 steps");
+        near(Robot.shootingFeedTransmission(-1, true, 0.65), -0.65, 1e-12, "The adjusted speed drives the shooting feed");
+        near(Robot.shootingFeedTransmission(-1, false, 0.65), -1, 0, "Collecting (gate closed) is not affected");
+        near(BioBuzzTeleOpV2.AIM_NUDGE_DEG, 2, 0, "Aim nudge is 2 deg per tap");
+        near(BioBuzzTeleOpV2.nudgedAimTrim(0, false, true), 2, 0, "D-pad right tap nudges the aim right (clockwise)");
+        near(BioBuzzTeleOpV2.nudgedAimTrim(2, false, true), 4, 0, "Taps add up and the offset is kept");
+        near(BioBuzzTeleOpV2.nudgedAimTrim(4, true, false), 2, 0, "D-pad left tap nudges back left");
+        near(BioBuzzTeleOpV2.nudgedAimTrim(0, true, false), -2, 0, "Left of center goes negative");
+        near(BioBuzzTeleOpV2.nudgedAimTrim(3, false, false), 3, 0, "No tap: the offset stays");
+        near(BioBuzzTeleOpV2.nudgedAimTrim(Double.NaN, false, true), 2, 0, "A missing offset starts from 0");
         double in = ShotSequencerV2.INWARD_TRANSMISSION, rt = -Robot.INTAKE_POWER;
         near(BioBuzzTeleOpV2.rtIntakeTransmission(in, rt, false, false), in, 0, "RT intake runs the transmission until a ball is seen");
         near(BioBuzzTeleOpV2.rtIntakeTransmission(in, rt, false, true), Math.signum(in) * 0.5, 0,
@@ -118,6 +134,26 @@ public final class V2Regression {
         near(position[0], 0.5, 0, "Flower ON commands 0.5");
         flower.stop();
         near(position[0], 0.145, 0, "Auto cleanup retracts flower to 0.145");
+
+        // Two ramp servos (2026-11-28): the right one turns the opposite way (1 - left).
+        double[] rightPos = {Double.NaN};
+        Servo rightServo = (Servo) Proxy.newProxyInstance(Servo.class.getClassLoader(), new Class<?>[]{Servo.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("setPosition")) { rightPos[0] = (double) args[0]; return null; }
+                    throw new AssertionError("Unexpected servo call: " + method.getName());
+                });
+        FlowerLever pair = new FlowerLever(servo, rightServo);
+        pair.setDeployed(false);
+        near(position[0], 0.145, 0, "Left flower servo OFF 0.145");
+        near(rightPos[0], 0.855, 1e-9, "Right flower servo OFF is mirrored (0.855)");
+        pair.setDeployed(true);
+        near(position[0], 0.5, 0, "Left flower servo ON 0.5");
+        near(rightPos[0], 0.5, 1e-9, "Right flower servo ON is mirrored (0.5)");
+        pair.moveTo(FlowerLever.CENTER_POSITION);
+        near(position[0] + rightPos[0], 1.0, 1e-9, "Both servos at the 0.5 center together");
+        pair.moveTo(0.3);
+        near(rightPos[0], 0.7, 1e-9, "Any left command is mirrored on the right (opposite direction)");
+        check(pair.hasLeft() && pair.hasRight(), "Both flower servos are driven");
     }
 
     // ================================================================ HIVE cell choice
@@ -480,6 +516,8 @@ public final class V2Regression {
         v2.batteryVolts = 12.0;
         v2.setShooterTune(BioBuzzTeleOpV2.SHOOTER_P, BioBuzzTeleOpV2.SHOOTER_REFERENCE_F);
         near(applied[3], 12.71 * 13.3 / 12, 1e-9, "Measured TeleOp F is normalized to 13.3 V");
+        near(v2.robot.shooterHubF, applied[3], 1e-9, "The feeding hold uses the same voltage-compensated F as the hub");
+        near(v2.robot.shooterHubP, 180, 0, "...and the same P");
         near(Robot.SHOOTER_P, 180, 0, "The original feedback baseline remains available for comparison");
         near(Robot.SHOOTER_F, 13.83, 0, "The original feedforward baseline remains available for comparison");
         v2.robot.shooterOn = true;
@@ -616,7 +654,9 @@ public final class V2Regression {
         FieldAimV2.TURRET_OFFSET_FORWARD_IN = org.firstinspires.ftc.teamcode.FieldGeometry.turretForwardOffsetIn();
         double hx = RobotV2.hiveXIn(), farY = RobotV2.cellYIn(true);
         near(RobotV2.fieldCenterIn(), 70.5, 1e-9, "Field center for a 141 in field");
-        near(hx - RobotV2.fieldCenterIn(), -12.75, 1e-9, "Our HIVE is half of the official 25.5 in from center, on the -x side");
+        near(hx - RobotV2.fieldCenterIn(), -12.75 + org.firstinspires.ftc.teamcode.FieldGeometry.HIVE_X_MEASURED_OFFSET_IN, 1e-9,
+                "Our HIVE is half of the official 25.5 in from center, on the -x side, plus the measured x correction");
+        near(hx, 56.3, 0.05, "Measured 2026-11-28: our HIVE (far tags' center) at x = 56.3");
         near(farY - RobotV2.cellYIn(false), 18.84, 1e-9, "The two CELLS are the official 18.84 in apart");
         FieldAimV2 a = aim();
         a.setFieldTarget(hx, farY);
@@ -688,16 +728,20 @@ public final class V2Regression {
         double wid = org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.ROBOT_WIDTH_IN;
         double f = org.firstinspires.ftc.teamcode.FieldGeometry.FIELD_SIZE_IN;
         double[] blue = RobotV2.parkCornerPose(Robot.Alliance.BLUE, Math.toRadians(93));
-        near(blue[0], wid / 2, 1e-9, "Corner x: half the robot width from the x=0 wall");
+        near(blue[0], wid / 2, 1e-9, "Corner x: half the robot width from the x=0 wall (facing the far wall)");
         near(blue[1], f - len / 2, 1e-9, "Corner y: half the robot length from the far wall");
-        near(Math.toDegrees(blue[2]), 90, 1e-9, "Heading snaps to the nearest 90 deg");
-        double[] side = RobotV2.parkCornerPose(Robot.Alliance.BLUE, Math.toRadians(-178));
-        near(side[0], len / 2, 1e-9, "Facing along x, the robot length sets x");
-        near(side[1], f - wid / 2, 1e-9, "...and the width sets y");
-        near(Math.abs(Math.toDegrees(side[2])), 180, 1e-9, "Heading snaps to 180");
+        near(Math.toDegrees(blue[2]), 90, 1e-9, "Re-localize always sets heading 90 (facing the far wall)");
+        double[] other = RobotV2.parkCornerPose(Robot.Alliance.BLUE, Math.toRadians(-178));
+        near(other[0], blue[0], 1e-9, "The corner pose no longer depends on the measured heading");
         double[] red = RobotV2.parkCornerPose(Robot.Alliance.RED, Math.toRadians(90));
         near(red[0], blue[0], 1e-9, "Red uses the same corner in its own frame (same AutoPath)");
         near(red[1], blue[1], 1e-9, "Red corner y matches blue");
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.headingErrorFromFarWallDeg(Math.toRadians(95)), 5, 1e-9, "Heading 95 is 5 deg off the far wall");
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.headingErrorFromFarWallDeg(Math.toRadians(-270)), 0, 1e-9, "Heading -270 is the same as 90");
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.headingErrorFromFarWallDeg(Math.toRadians(0)), 90, 1e-9, "Facing along the wall is 90 deg off");
+        check(org.firstinspires.ftc.teamcode.FieldGeometry.headingErrorFromFarWallDeg(Math.toRadians(0))
+                        > org.firstinspires.ftc.teamcode.FieldGeometry.RELOCALIZE_MAX_HEADING_ERROR_DEG,
+                "...so a re-localize facing along the wall is refused");
         check(Math.hypot(blue[0] - 15.7092, blue[1] - 122.0158) < 20, "The corner is next to the AutoPath park point");
     }
 
@@ -720,5 +764,97 @@ public final class V2Regression {
         } finally {
             Robot.carriedTurretReferenceTicks = saved;
         }
+    }
+
+    /** Camera drift correction: bearings to a CELL pull a drifted odometry pose back to truth. */
+    static void cameraDriftCorrection() {
+        org.firstinspires.ftc.teamcode.CameraPoseCorrector c = new org.firstinspires.ftc.teamcode.CameraPoseCorrector();
+        double cx = org.firstinspires.ftc.teamcode.FieldGeometry.hiveXIn();
+        double cy = org.firstinspires.ftc.teamcode.FieldGeometry.cellYIn(true);
+        double off = FieldAimV2.TURRET_OFFSET_FORWARD_IN;
+        // True poses (robot facing 90) at a few far-half spots; odometry has drifted +6 in x, -4 in y.
+        double[][] truth = {{59, 125}, {45, 118}, {70, 110}, {40, 128}, {62, 120}};
+        double driftX = 6, driftY = -4;
+        for (int pass = 0; pass < 6; pass++) {
+            for (double[] t : truth) {
+                double h = Math.PI / 2;
+                double tx = t[0] + off * Math.cos(h), ty = t[1] + off * Math.sin(h);
+                double rel = Math.atan2(cy - ty, cx - tx) - h;          // true bearing (CCW from front)
+                double turret = 150;                                     // turret angle, clockwise
+                double tagOffset = -Math.toDegrees(rel) - turret;        // what the camera reports (cw)
+                c.predict(10, 0.5);
+                c.addBearing(t[0] + driftX, t[1] + driftY, h, turret, tagOffset, off, cx, cy);
+            }
+        }
+        near(c.x(truth[0][0] + driftX), truth[0][0], 1.0, "Camera bearings pull the drifted x back (" + c.dxIn() + ")");
+        near(c.y(truth[0][1] + driftY), truth[0][1], 1.0, "...and y (" + c.dyIn() + ")");
+        near(c.dHeadingDeg(), 0, 1.5, "No real heading drift: heading correction stays small");
+        for (double[] t : truth) { // What matters for the turret: the aim direction from each spot.
+            double h = c.heading(Math.PI / 2);
+            double px = c.x(t[0] + driftX) + off * Math.cos(h), py = c.y(t[1] + driftY) + off * Math.sin(h);
+            double aimed = Math.atan2(cy - py, cx - px) - h;
+            double tx = t[0] + off * Math.cos(Math.PI / 2), ty = t[1] + off * Math.sin(Math.PI / 2);
+            double truthAim = Math.atan2(cy - ty, cx - tx) - Math.PI / 2;
+            near(Math.toDegrees(Math.atan2(Math.sin(aimed - truthAim), Math.cos(aimed - truthAim))), 0, 0.5,
+                    "After correction the turret aim from (" + t[0] + ", " + t[1] + ") is within 0.5 deg");
+        }
+        check(c.fixes == 30 && c.rejected == 0, "All consistent frames were used");
+        // A wildly wrong frame (e.g. the other CELL) is rejected.
+        int before = c.fixes;
+        double ty0 = 125 + off, rel0 = Math.atan2(cy - ty0, cx - 59) - Math.PI / 2;
+        c.addBearing(59 + driftX, 125 + driftY, Math.PI / 2, 150, -Math.toDegrees(rel0) - 150 + 25, off, cx, cy);
+        check(c.fixes == before && c.rejected == 1, "A frame 25 deg off is rejected, not blended in");
+        // Gates.
+        check(org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 10, 50), "Slow and recent: fix allowed");
+        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(40, 10, 10, 50), "Driving fast: no fix");
+        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 200, 50), "Turret slewing: no fix");
+        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 10, 400), "Old frame: no fix");
+        // CELL mapping: audience at the far wall.
+        check(org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(38)
+                && org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(35), "AUDIENCE clusters (blue 38-41, red 34-37) are the far CELL");
+        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(42)
+                && !org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(31), "SCORING clusters (blue 42-45, red 30-33) are the START-side CELL");
+        check(RobotV2.clusterTagId(HiveTargetV2.Cell.LOW_IDS, Robot.Alliance.BLUE) == 38
+                && RobotV2.clusterTagId(HiveTargetV2.Cell.HIGH_IDS, Robot.Alliance.RED) == 34, "V2 cluster -> tag id mapping");
+        c.reset();
+        near(c.dxIn(), 0, 0, "Re-localize clears the camera correction");
+
+        // Measured tag layout (2026-11-28 camera log): the far tags sit in a 9 in row, so the landmark
+        // is where the VISIBLE tags are, not the CELL center.
+        double[] t41 = org.firstinspires.ftc.teamcode.FieldGeometry.tagLandmarkIn(new int[]{41}, true);
+        near(t41[0], 51.8, 0.05, "Tag 41 alone: landmark at its own x (51.8), not the CELL center");
+        near(t41[1], 85.1, 0.05, "...on the tag row at y = 85.1");
+        double[] all = org.firstinspires.ftc.teamcode.FieldGeometry.tagLandmarkIn(new int[]{38, 39, 40, 41}, true);
+        near(all[0], 56.3, 0.05, "All four far tags: their center x (56.3)");
+        check(org.firstinspires.ftc.teamcode.FieldGeometry.tagLandmarkIn(new int[]{44, 45}, false) == null,
+                "A partial view of an unmeasured cluster gives no fix (would bias up to 4.5 in)");
+        double[] start = org.firstinspires.ftc.teamcode.FieldGeometry.tagLandmarkIn(new int[]{42, 43, 44, 45}, false);
+        near(start[1], 70.5 - 14.6, 1e-9, "All four START-side tags: the mirrored tag row center");
+        // The field case: re-localized pose is right, only tag 41 visible. The old CELL-center landmark
+        // pulled the pose several inches; the measured landmark leaves it alone.
+        org.firstinspires.ftc.teamcode.CameraPoseCorrector c2 = new org.firstinspires.ftc.teamcode.CameraPoseCorrector();
+        for (int i = 0; i < 40; i++) {
+            double h = Math.PI / 2, px = 25.8 + off * Math.cos(h), py = 128.8 + off * Math.sin(h);
+            double rel = Math.atan2(t41[1] - py, t41[0] - px) - h;
+            c2.addBearing(25.8, 128.8, h, 144, -Math.toDegrees(rel) - 144, off, t41[0], t41[1]);
+        }
+        check(Math.hypot(c2.dxIn(), c2.dyIn()) < 0.1, "One visible tag on a correct pose: no false correction ("
+                + c2.dxIn() + ", " + c2.dyIn() + ")");
+        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 85, 50),
+                "Turret at 85 deg/s (a 4+ deg error with camera latency): no fix");
+
+        // Shot distance: the RPM table uses the Limelight straight-line distance; the odometry fallback
+        // converts the floor range with the tag height above the camera, learned on the field.
+        org.firstinspires.ftc.teamcode.FieldGeometry.resetLearnedShotHeight();
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotHeightIn(),
+                org.firstinspires.ftc.teamcode.FieldGeometry.SHOT_HEIGHT_IN, 0, "Before learning, the default height is used");
+        double floor = 60, height = 45, straight = Math.hypot(floor, height) * 0.0254;
+        for (int i = 0; i < 40; i++) org.firstinspires.ftc.teamcode.FieldGeometry.learnShotHeight(straight, floor);
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotHeightIn(), 45, 0.01, "The tag height above the camera is learned");
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotDistanceM(floor), straight, 1e-6,
+                "The odometry fallback then matches the camera's straight-line distance");
+        org.firstinspires.ftc.teamcode.FieldGeometry.learnShotHeight(0.5, 60); // camera closer than the floor range: bad
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotHeightIn(), 45, 0.01, "Impossible samples are ignored");
+        org.firstinspires.ftc.teamcode.FieldGeometry.resetLearnedShotHeight();
     }
 }

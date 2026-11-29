@@ -8,7 +8,6 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
-import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig;
 import org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoMechanisms;
 
@@ -40,7 +39,7 @@ public class AutoPath extends LinearOpMode {
      * Feed window (gate open, balls pushed) for volleys 1 and 3. Run logs of 2026-11-13/14: the
      * ball sensor at the gate last sees a ball 0.3-0.6 s into the window, so 1.25 s keeps 2x margin.
      */
-    static final double SHORT_FEED_S = 1.25;
+    static final double SHORT_FEED_S = 1.6; // Was 1.25; the slower shooting feed (2026-11-25) spaces the balls.
     /** Volley 2 keeps the full window, stops at least 4 s, and stays still this long after feeding. */
     static final double VOLLEY2_FEED_S = BioBuzzAutoConfig.SHOOT_BURST_SECONDS;
     static final long VOLLEY2_MIN_STOP_NS = 4_000_000_000L;
@@ -102,7 +101,7 @@ public class AutoPath extends LinearOpMode {
         try {
             follower.setPose(START);
             if (useMechanisms()) {
-                flowerLever = new FlowerLever(hardwareMap.get(Servo.class, "flower"));
+                flowerLever = FlowerLever.map(hardwareMap); // flowerLeft + flowerRight (mirrored)
                 flowerLever.setDeployed(false); // Flower OFF as soon as INIT is pressed.
                 // No Limelight (2026-11-23): with the Pedro pose the turret aims purely from odometry at
                 // our HIVE's CELL on the robot's half of the field, and RPM comes from that range.

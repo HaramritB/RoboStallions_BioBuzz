@@ -160,6 +160,36 @@ public class Robot {
     public static final double V2_TELEOP_SHOOTER_P = 180.0; // 90 before 2026-11-12; 180 looked better on video.
     public static final double V2_TELEOP_SHOOTER_F = 12.71;
 
+    // ---- Feeding flywheel controller (2026-11-24) -------------------------------------------
+    /*
+     * Top DECODE teams (RevAmped, Meta^Infinity, Golden Dragons, BAYI RONG ZHEN) recover the flywheel
+     * between closely spaced balls with FULL power until it is nearly back to target, then a gentle
+     * feedforward + P hold. The hub PIDF (P=180) only reaches full power ~140 RPM below target and
+     * eases off from there, so the last ~140 RPM of each recovery was slow. While the gate is open
+     * the shooter now runs this controller in software; with the gate closed the hub PIDF is used.
+     */
+    public static boolean FEED_BOOST_ENABLED = true;
+    /**
+     * The shooter encoder (28 ticks/rev) reads velocity in ~43 RPM steps, so thresholds must be more
+     * than one step or reading jitter at target triggers full power (seen 2026-11-25: ball 1 left
+     * ~85 RPM fast after a false boost as the gate opened).
+     */
+    public static final double SHOOTER_RPM_STEP = 42.9; // One velocity reading step, RPM (measured in run logs).
+    /** While feeding, switch to full power once the flywheel is this far below target (RPM). */
+    public static double FEED_BOOST_ENTER_RPM = 120.0;
+    /** ...and stay at full power until it is within this of target (RPM). */
+    public static double FEED_BOOST_EXIT_RPM = 60.0;
+    /*
+     * Shooting feed speed (2026-11-25): at full transmission power four balls left ~70 ms apart and
+     * the single-motor flywheel fell from 3257 to ~2400 RPM, so balls 2-4 went short. Stopping the
+     * transmission between balls risks the gate with balls loaded, so instead it feeds at this lower
+     * constant power whenever the gate is open, spacing the balls so the flywheel recovers between
+     * them. Collecting (gate closed) stays at TRANSMISSION_INDEX_POWER. Tune until all balls fly alike.
+     */
+    public static double TRANSMISSION_SHOOT_POWER = 0.75; // Team-tuned 2026-11-25 (was 0.5).
+    /** Hub velocity PIDF output scale: 32767 = full power (F = 32767 / max ticks per second). */
+    static final double HUB_PIDF_FULL_SCALE = 32767.0;
+
     public static double compensatedShooterF(double referenceF, double batteryVolts) {
         if (!Double.isFinite(batteryVolts) || batteryVolts <= 0) return referenceF;
         double volts = Math.max(9.0, Math.min(14.5, batteryVolts));
@@ -182,6 +212,8 @@ public class Robot {
     public static final double INTAKE_POWER = 1.0;
     public static final double TRANSMISSION_INDEX_POWER = 1.0; // Was 0.6; full power like the intake (2026-11-23).
     public static final double TRANSMISSION_FEED_POWER = 1.0;
+    /** TeleOp: with no intake command and the gate closed, run the intake inward at this while a ball is seen. */
+    public static final double INTAKE_BALL_HOLD_POWER = 0.15;
     /** RT intake with the gate closed: transmission power once the ball sensor sees a ball. */
     public static final double TRANSMISSION_BALL_SEEN_POWER = 0.5;
 
@@ -262,6 +294,14 @@ public class Robot {
     public boolean targetVisible;
     public boolean targetFresh;
     public double targetTx = Double.NaN;
+    /**
+     * One CELL's tag cluster (the cluster of the nearest matching tag) for the camera drift
+     * correction: its average tx and one of its tag ids. NaN / -1 when no tag is seen.
+     */
+    public double clusterTxDeg = Double.NaN;
+    public int clusterTagId = -1;
+    /** The tag ids that went into clusterTxDeg (empty when none). */
+    public int[] clusterTagIds = new int[0];
     private double targetFrameTimestamp;
     private double targetFrameAgeMs;
     // Straight-line camera-to-tag range; NaN means no fresh valid pose.
@@ -338,6 +378,12 @@ public class Robot {
     public double targetRpm = TELEOP_DEFAULT_RPM;
 
     public boolean gateOpen = false;
+    /** Shooter velocity PIDF currently on the hub (the feeding hold reuses it in software). */
+    public double shooterHubP = SHOOTER_P, shooterHubF = SHOOTER_F;
+    /** Feeding controller state, for telemetry and the run log. */
+    public boolean shooterFeedBoost;
+    public boolean shooterSoftwareControl;
+    public double shooterCommandedPower = Double.NaN;
     public int shotsFired = 0;
 
     private boolean feedingBall;
@@ -465,6 +511,10 @@ public class Robot {
                 SHOOTER_D,
                 SHOOTER_F
         );
+        shooterHubP = SHOOTER_P;
+        shooterHubF = SHOOTER_F;
+        shooterSoftwareControl = false;
+        shooterFeedBoost = false;
 
         // =====================================
         // SERVOS / SENSORS
@@ -707,11 +757,31 @@ public class Robot {
                 }
             }
 
+            // Average tx over just the nearest tag's cluster (4 tags per CELL: ids 30-33, 34-37, ...).
+            int clusterId = targetDistanceTagId >= 0 ? targetDistanceTagId : firstMatchingId;
+            double clusterSum = 0;
+            int clusterCount = 0;
+            int[] clusterIds = new int[result.getFiducialResults().size()];
+            for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
+                int id = tag.getFiducialId();
+                if (!isOurHiveTag(id) || !Double.isFinite(tag.getTargetXDegrees())) continue;
+                if ((id - 30) / 4 != (clusterId - 30) / 4) continue;
+                clusterSum += tag.getTargetXDegrees();
+                clusterIds[clusterCount] = id;
+                clusterCount++;
+            }
+            clusterTagIds = java.util.Arrays.copyOf(clusterIds, clusterCount);
+            clusterTagId = clusterCount > 0 ? clusterId : -1;
+            clusterTxDeg = clusterCount > 0 ? clusterSum / clusterCount : Double.NaN;
+
             tagEverSeen = true;
             sinceTagSeen.reset();
         } else {
             // A retained TX must not look like a live measurement (or authorize a shot).
             targetTx = Double.NaN;
+            clusterTxDeg = Double.NaN;
+            clusterTagId = -1;
+            clusterTagIds = new int[0];
         }
 
         targetFresh = seenNow;
@@ -1254,6 +1324,11 @@ public class Robot {
     }
 
     /** Age of the current Limelight result (capture + pipeline + USB), milliseconds. */
+    /** Camera frame timestamp of the last tag sighting (changes once per new frame). */
+    public double targetFrameTimestamp() {
+        return targetFrameTimestamp;
+    }
+
     public double targetFrameAgeMs() {
         return targetFrameAgeMs;
     }
@@ -1612,12 +1687,77 @@ public class Robot {
 
         if (shooterOn) {
 
-            setShooterRpm(targetRpm + rpmTrim);
+            if (FEED_BOOST_ENABLED && gateOpen) {
+                driveFeedingShooter(targetRpm + rpmTrim);
+            } else {
+                useHubShooterControl();
+                setShooterRpm(targetRpm + rpmTrim);
+            }
 
         } else {
 
+            shooterFeedBoost = false;
+            shooterCommandedPower = 0;
             shooter.setPower(0);
         }
+    }
+
+    /**
+     * Gate open: full power while the flywheel is well below target (FEED_BOOST_ENTER_RPM, held
+     * until within FEED_BOOST_EXIT_RPM), otherwise the hub's own F + P law computed here, so the
+     * hold between shots matches the hub PIDF exactly.
+     */
+    private void driveFeedingShooter(double rpm) {
+        double error = rpm - shooterRpm();
+        if (!Double.isFinite(error)) error = 0;
+        if (!shooterFeedBoost && error > FEED_BOOST_ENTER_RPM) shooterFeedBoost = true;
+        else if (shooterFeedBoost && error < FEED_BOOST_EXIT_RPM) shooterFeedBoost = false;
+        shooterCommandedPower = feedingShooterPower(rpm, error, shooterFeedBoost, shooterHubP, shooterHubF);
+        if (!shooterSoftwareControl) {
+            shooter.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER); // Raw power; the encoder still reads.
+            shooterSoftwareControl = true;
+        }
+        shooter.setPower(shooterCommandedPower);
+    }
+
+    /** Feeding power: full while boosting, else the hub PIDF law (F*target + P*error) in software. */
+    public static double feedingShooterPower(double targetRpm, double errorRpm, boolean boost, double p, double f) {
+        if (boost) return 1.0;
+        double ticksPerRpm = SHOOTER_TICKS_PER_REV / 60.0;
+        double power = (f * targetRpm * ticksPerRpm + p * errorRpm * ticksPerRpm) / HUB_PIDF_FULL_SCALE;
+        return Range.clip(power, 0, 1);
+    }
+
+    /** Gate closed: hand the flywheel back to the hub velocity PIDF. */
+    private void useHubShooterControl() {
+        shooterFeedBoost = false;
+        shooterCommandedPower = Double.NaN;
+        if (shooterSoftwareControl) {
+            shooter.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            shooterSoftwareControl = false;
+        }
+    }
+
+    /**
+     * Shooting feed: while the gate is open and the transmission pushes balls in, run it at the
+     * constant TRANSMISSION_SHOOT_POWER (same direction) instead of full power, never stopping it.
+     * Other powers (gate closed, backing off, outward) pass through unchanged.
+     */
+    public static double shootingFeedTransmission(double transmissionPower, boolean pushingThroughOpenGate) {
+        return shootingFeedTransmission(transmissionPower, pushingThroughOpenGate, TRANSMISSION_SHOOT_POWER);
+    }
+
+    /** Same, with a shooting feed power chosen at run time (TeleOp V2: LB + D-pad left/right). */
+    public static double shootingFeedTransmission(double transmissionPower, boolean pushingThroughOpenGate,
+                                                  double shootPower) {
+        if (!pushingThroughOpenGate || transmissionPower == 0) return transmissionPower;
+        return Math.signum(transmissionPower) * shootPower;
+    }
+
+    /** Record PIDF coefficients written to the hub elsewhere (V2 voltage compensation). */
+    public void noteShooterPIDF(double p, double f) {
+        shooterHubP = p;
+        shooterHubF = f;
     }
 
     public void setShooterRpm(double rpm) {
@@ -1849,6 +1989,19 @@ public class Robot {
                 false,
                 intakePower
         );
+        // TeleOp ball hold: no RT/LT and gate closed, but a ball at the sensor: keep the intake turning in slowly.
+        double held = ballHoldIntake(intakePower, gateOpen, ballPresent);
+        if (held != intakePower) intake.setPower(held);
+    }
+
+    /**
+     * TeleOp ball hold (2026-11-25): with no intake command (RT/LT released) and the gate closed,
+     * run the intake inward at INTAKE_BALL_HOLD_POWER while the ball sensor sees a ball. Any driver
+     * command or an open gate passes through unchanged.
+     */
+    public static double ballHoldIntake(double intakePower, boolean gateOpen, boolean ballPresent) {
+        if (intakePower != 0 || gateOpen || !ballPresent) return intakePower;
+        return -INTAKE_BALL_HOLD_POWER; // Inward is negative (same as RT).
     }
 
     private void updateFeederMotors(
@@ -1868,6 +2021,7 @@ public class Robot {
             // RT intake with the gate closed: slow the transmission to half once the ball sensor
             // sees a ball (2026-11-23). With the gate open (shooting) it keeps feeding at full power.
             transmissionPower = ballPresent && !gateOpen ? -TRANSMISSION_BALL_SEEN_POWER : -TRANSMISSION_INDEX_POWER;
+            transmissionPower = shootingFeedTransmission(transmissionPower, gateOpen);
 
         } else if (
                 (intakePower > 0 || wantShoot)

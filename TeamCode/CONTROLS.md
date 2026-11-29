@@ -2,15 +2,15 @@
 
 **One-person layout:** select the original **BioBuzz Blue/Red TeleOp (Single Controller)**
 or **BioBuzz Blue/Red TeleOp V2**. Both use gamepad 1: left stick drive/strafe, right stick X
-rotate, LB slow drive, hold RT / LT for intake in / out (RT with the gate closed slows the transmission to 0.5 once the ball sensor sees a ball), A shooter toggle, X gate toggle
+rotate, LB slow drive, hold RT / LT for intake in / out (RT with the gate closed slows the transmission to 0.5 once the ball sensor sees a ball; with RT/LT released and a ball seen the intake keeps turning in at 0.15), A shooter toggle, X gate toggle
 (V2: X toggles the whole shooting sequence: gate open, intake in, LED purple; starts only within +/-50 RPM),
-Y auto-aim toggle, B hold to center the turret, D-pad left/right hold to jog the turret,
+hold LB + tap D-pad left/right to change the shooting feed speed by 0.05 (V2), Y auto-aim toggle, B hold to center the turret, D-pad left/right: with auto-aim on, tap to nudge the aim 2° (V2; kept until BACK or re-localize), with auto-aim off, hold to jog the turret,
 D-pad up/down RPM trim, and RB flower toggle. Back zeros the turret during INIT only.
 The gamepad 2 references below describe the original two-person TeleOps and calibration tools.
 V2 details are in [V2.md](V2.md).
 
 V2 calibration additions: up/down trims **10 RPM**, or **1 RPM** with LB held; left stick click
-freezes/unfreezes the table RPM; right stick click logs a point while calibrating, otherwise re-localizes at the park corner (V2); Back after
+freezes/unfreezes the table RPM; right stick click logs a point while calibrating, otherwise re-localizes at the park corner facing the far wall (V2); Back after
 START clears trim only. V2 TeleOp's ready indication uses **+/-10 RPM for 150 ms**, while X/RT
 retain manual gate/feed control. Original TeleOp trim remains 50 RPM per press.
 
@@ -29,7 +29,10 @@ use the measured defaults; loading them sends no position command during INIT.
 The configured gate servo remains named `torqueservo1`.
 
 In both competition TeleOps, **gamepad 2 right bumper** toggles the flower lever
-**ON=0.5 / OFF=0.145** (`FlowerLever`) using the Servo named **`flower`**. It moves to OFF as
+**ON=0.5 / OFF=0.145** (`FlowerLever`). Since 2026-11-28 the ramp has **two servos that turn in
+opposite directions**: Servo **`flowerLeft`** gets those positions and Servo **`flowerRight`** gets
+the mirror, `1 - position` (OFF 0.855, ON 0.5). The old name `flower` is still accepted for the left
+servo; telemetry warns if either side is missing. It moves to OFF as
 soon as INIT is pressed (and again at START), holds its position with PWM enabled while
 TeleOp runs, and displays its commanded state. These measured
 values are fixed TeleOp constants; calibration preferences do not override them.
@@ -124,16 +127,19 @@ shooter. Auto and Robot Test retain their existing shooter speed selection.
 
 ## Flower lever calibration
 
-Configure the SWYFT torque servo as **Servo**, named **`flower`**. Select
-**Flower Calibration** in the **Test** group. It maps only `flower`; INIT sends
-no position and disables its PWM. The configured PWM range/direction are preserved.
+Configure the two ramp servos as **Servo**, named **`flowerLeft`** and **`flowerRight`**. Select
+**Flower Calibration** in the **Test** group. It maps only those two; INIT sends
+no position and disables their PWM. **On START both servos go to 0.5** (the center); mount both
+horns there so the sides line up. Every command after that moves the left servo and sends the right
+servo `1 - command`, so they always turn opposite ways; the screen shows both values and the
+marked/saved numbers are the LEFT servo's. The configured PWM range/direction are preserved.
 Use positional mode for this calibration; a continuously rotating servo needs its
 mode changed before numeric positions can represent lever ON and OFF.
 
 All controls use **gamepad 1**, after START:
 
-1. Free the linkage or mounting first, then hold **LB** and tap **A** to command
-   the **0.5000 reference**. Reattach the lever in a clear position while holding
+1. START puts both servos at 0.5. Hold **LB** and tap **A** to command
+   the **0.5000 reference** again later. Reattach the lever in a clear position while holding
    that reference. A positional servo cannot report its unknown starting angle.
 2. Hold **RB** and tap **D-pad left/right** to move **-0.05/+0.05** per press.
    Add **LB** for **0.005** fine steps. Holding the D-pad does not repeat.

@@ -203,7 +203,7 @@ left ~85 RPM fast (run log 2026-11-25).
 **Slower shooting feed (2026-11-25).** At full transmission power the four balls left ~70 ms apart
 and the single-motor flywheel fell from 3257 to ~2400 RPM, so balls 2-4 went short. Stopping the
 transmission between balls risks breaking the gate with balls loaded, so instead, whenever the gate is
-open (shooting), the transmission runs at the constant `Robot.TRANSMISSION_SHOOT_POWER` (0.75, team-tuned; was 0.5) - never
+open (shooting), the transmission runs at the constant `Robot.TRANSMISSION_SHOOT_POWER` (0.70, team-tuned 2026-11-29; 0.75 before, 0.5 originally) - never
 stopped - which spaces the balls so the flywheel recovers between them. Collecting with the gate
 closed stays at full power (1.0). AutoPath's volley 1/3 feed window is 1.6 s (was 1.25 s) to fit the
 slower feed. Tune `TRANSMISSION_SHOOT_POWER` until all balls fly alike: lower if later balls are still

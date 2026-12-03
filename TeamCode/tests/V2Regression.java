@@ -60,6 +60,14 @@ public final class V2Regression {
         near(p, 0.65, 1e-12, "Repeated taps stay on clean 0.05 steps");
         near(Robot.shootingFeedTransmission(-1, true, 0.65), -0.65, 1e-12, "The adjusted speed drives the shooting feed");
         near(Robot.shootingFeedTransmission(-1, false, 0.65), -1, 0, "Collecting (gate closed) is not affected");
+        check(!Robot.FEED_WAIT_FOR_FLYWHEEL, "The pause between balls is OFF (2026-12-02, heavier flywheel)");
+        near(Robot.shootingFeedTransmission(-1, true, 0.75, true), -0.75, 1e-12, "Pause off: a recovering flywheel does not stop the feed");
+        Robot.FEED_WAIT_FOR_FLYWHEEL = true; // The pause itself still works when switched back on.
+        near(Robot.shootingFeedTransmission(-1, true, 0.75, true), 0, 0, "Feeding holds the next ball while the flywheel recovers");
+        near(Robot.shootingFeedTransmission(-1, true, 0.75, false), -0.75, 1e-12, "...and feeds at the shooting power once it is back");
+        near(Robot.shootingFeedTransmission(-1, false, 0.75, true), -1, 0, "Collecting with the gate closed never pauses");
+        near(Robot.shootingFeedTransmission(0.3, false, 0.75, true), 0.3, 0, "Backing balls off is unchanged");
+        Robot.FEED_WAIT_FOR_FLYWHEEL = false;
         near(BioBuzzTeleOpV2.AIM_NUDGE_DEG, 2, 0, "Aim nudge is 2 deg per tap");
         near(BioBuzzTeleOpV2.nudgedAimTrim(0, false, true), 2, 0, "D-pad right tap nudges the aim right (clockwise)");
         near(BioBuzzTeleOpV2.nudgedAimTrim(2, false, true), 4, 0, "Taps add up and the offset is kept");
@@ -129,11 +137,11 @@ public final class V2Regression {
                 });
         FlowerLever flower = new FlowerLever(servo);
         flower.setDeployed(false);
-        near(position[0], 0.145, 0, "Flower OFF commands 0.145");
+        near(position[0], 0.68, 0, "Flower OFF commands 0.68");
         flower.setDeployed(true);
-        near(position[0], 0.5, 0, "Flower ON commands 0.5");
+        near(position[0], 0.33, 0, "Flower ON commands 0.33");
         flower.stop();
-        near(position[0], 0.145, 0, "Auto cleanup retracts flower to 0.145");
+        near(position[0], 0.68, 0, "Auto cleanup retracts flower to 0.68");
 
         // Two ramp servos (2026-11-28): the right one turns the opposite way (1 - left).
         double[] rightPos = {Double.NaN};
@@ -144,11 +152,11 @@ public final class V2Regression {
                 });
         FlowerLever pair = new FlowerLever(servo, rightServo);
         pair.setDeployed(false);
-        near(position[0], 0.145, 0, "Left flower servo OFF 0.145");
-        near(rightPos[0], 0.855, 1e-9, "Right flower servo OFF is mirrored (0.855)");
+        near(position[0], 0.68, 0, "Left flower servo OFF 0.68");
+        near(rightPos[0], 0.32, 1e-9, "Right flower servo OFF is mirrored (0.32)");
         pair.setDeployed(true);
-        near(position[0], 0.5, 0, "Left flower servo ON 0.5");
-        near(rightPos[0], 0.5, 1e-9, "Right flower servo ON is mirrored (0.5)");
+        near(position[0], 0.33, 0, "Left flower servo ON 0.33");
+        near(rightPos[0], 0.67, 1e-9, "Right flower servo ON is mirrored (0.67)");
         pair.moveTo(FlowerLever.CENTER_POSITION);
         near(position[0] + rightPos[0], 1.0, 1e-9, "Both servos at the 0.5 center together");
         pair.moveTo(0.3);
@@ -169,6 +177,36 @@ public final class V2Regression {
         check(hive.cell == HiveTargetV2.Cell.LOW_IDS && hive.tagsUsed == 2, "Blue 38-41 is one CELL; red/other tags ignored");
         near(hive.txDeg, -1, 1e-9, "Aim uses the mean tx of the chosen CELL only");
         check(hive.distanceTagId == 39 && hive.distanceM == 1.9, "Distance is the nearest tag of the chosen CELL");
+
+        // Cluster-center tx from partial views (2026-11-28 log, START cluster at 1.55 m: center -4.76).
+        double[][] seen = {{42, 1.35}, {43, -2.20}, {44, -7.37}, {45, -10.82}};
+        int[][] subsets = {{0, 1, 2, 3}, {0, 1}, {1, 2}, {2, 3}, {0, 3}, {0, 2}, {1, 3}, {0, 1, 2}};
+        for (int[] sub : subsets) {
+            java.util.List<HiveTargetV2.Tag> view = new java.util.ArrayList<>();
+            StringBuilder ids = new StringBuilder();
+            for (int k : sub) { view.add(tag((int) seen[k][0], seen[k][1], 3, 1.55)); ids.append((int) seen[k][0]).append(' '); }
+            hive.reset();
+            hive.update(view, Robot.Alliance.BLUE);
+            near(hive.centerTxDeg, -4.76, 0.25, "Cluster center from tags " + ids + "(mean tx " + hive.txDeg + ")");
+        }
+        hive.reset();
+        hive.update(Arrays.asList(tag(45, -10.82, 3, 1.55)), Robot.Alliance.BLUE);
+        check(Double.isNaN(hive.centerTxDeg), "One tag gives no cluster center (vision lock stays on odometry)");
+        hive.reset();
+        hive.update(Arrays.asList(tag(39, -2.13, 3, 1.6), tag(38, -5.64, 3, 1.6)), Robot.Alliance.BLUE);
+        check(hive.centerTxDeg > -2.13 + 1, "Far cluster 38+39 (log): the center is right of both tags: " + hive.centerTxDeg);
+        // AutoPath fits the same center from Robot.clusterTagIds / clusterTagTx (2026-11-29).
+        double fromIds = HiveTargetV2.clusterCenterTx(new int[]{39, 38}, new double[]{-2.13, -5.64});
+        near(fromIds, hive.centerTxDeg, 1e-9, "Id-based fit (AutoPath) matches the TeleOp fit for 38+39");
+        near(HiveTargetV2.clusterCenterTx(new int[]{42, 45}, new double[]{1.35, -10.82}), -4.76, 0.25,
+                "Id-based fit: START cluster outer pair 42+45 centers at -4.76");
+        check(Double.isNaN(HiveTargetV2.clusterCenterTx(new int[]{45}, new double[]{-10.82})),
+                "Id-based fit: one tag gives no center");
+        check(Double.isNaN(HiveTargetV2.clusterCenterTx(new int[]{42, 42}, new double[]{1.35, 1.40})),
+                "Id-based fit: the same tag twice gives no center");
+        near(HiveTargetV2.clusterCenterTx(new int[]{42, 43, 38}, new double[]{1.35, -2.20, 30}),
+                HiveTargetV2.clusterCenterTx(new int[]{42, 43}, new double[]{1.35, -2.20}), 1e-9,
+                "Id-based fit ignores a tag from another cluster");
 
         hive.reset();
         hive.update(Arrays.asList(tag(38, -10, 5, 2.0), tag(43, 10, 12, 2.2)), Robot.Alliance.BLUE);
@@ -527,15 +565,39 @@ public final class V2Regression {
         check(v2.atSpeed(), "Default 50-RPM window remains available to other V2 OpModes");
         v2.atSpeedToleranceRpm = BioBuzzTeleOpV2.SHOOTER_READY_TOLERANCE_RPM;
         check(!v2.atSpeed(), "TeleOp does not report a 30-RPM error as at speed");
-        measuredRpm[0] = 3210;
-        check(v2.atSpeed(), "Exactly +10 RPM is inside the inclusive calibration window");
-        measuredRpm[0] = 3190;
-        check(v2.atSpeed(), "Exactly -10 RPM is inside the inclusive calibration window");
-        measuredRpm[0] = 3210.1;
-        check(!v2.atSpeed(), "An error larger than 10 RPM is outside the window");
+        measuredRpm[0] = 3225;
+        check(v2.atSpeed(), "Exactly +25 RPM is inside the inclusive READY window");
+        measuredRpm[0] = 3175;
+        check(v2.atSpeed(), "Exactly -25 RPM is inside the inclusive READY window");
+        measuredRpm[0] = 3225.1;
+        check(!v2.atSpeed(), "An error larger than 25 RPM is outside the window");
+        // The encoder reads in 42.9 RPM steps: every table target must have a reading inside the window.
+        for (double target : new double[]{3215, 3220, 3226, 3227.5, 3235}) {
+            double below = Math.floor(target / Robot.SHOOTER_RPM_STEP) * Robot.SHOOTER_RPM_STEP;
+            check(Math.min(target - below, below + Robot.SHOOTER_RPM_STEP - target)
+                    <= BioBuzzTeleOpV2.SHOOTER_READY_TOLERANCE_RPM, "READY is reachable at " + target + " RPM");
+        }
+        measuredRpm[0] = 3280;
+        check(!v2.robot.feedShouldWait(), "80 RPM over target still feeds");
+        measuredRpm[0] = 3300;
+        check(v2.robot.feedShouldWait(), "More than 90 RPM over target (recovery overshoot) holds the next ball");
+        measuredRpm[0] = 3200;
+        v2.robot.shooterFeedBoost = true;
+        check(v2.robot.feedShouldWait(), "Recovering (feed boost) holds the next ball");
+        v2.robot.shooterFeedBoost = false;
+        check(!v2.robot.feedShouldWait(), "At target the feed runs");
+        near(Robot.feedControlError(150, 0), 150, 0, "Steady flywheel: the controller uses the plain error");
+        near(Robot.feedControlError(150, -4000), 150, 0, "Ball going through (slowing): plain error");
+        near(Robot.feedControlError(150, 1000), 150, 0, "One reading step of jitter is not treated as acceleration");
+        near(Robot.feedControlError(150, 3440), 150 - 3440 * Robot.FEED_BOOST_LEAD_S, 1e-9,
+                "Recovering at 3440 RPM/s (logged): act on the reading FEED_BOOST_LEAD_S ahead");
+        Robot.FEED_BOOST_PREDICT = false;
+        near(Robot.feedControlError(150, 3440), 150, 0, "FEED_BOOST_PREDICT=false restores the plain error");
+        Robot.FEED_BOOST_PREDICT = true;
         measuredRpm[0] = 3200;
         v2.robot.shooterOn = false;
         check(!v2.atSpeed(), "A disabled shooter never reports at speed");
+        check(!v2.robot.feedShouldWait(), "A disabled shooter never holds the feed");
         for (double[] point : new double[][]{{1.39,3215},{1.52,3220},{1.62,3235},{1.57,3227.5}}) {
             v2.shotDistanceM = point[0];
             v2.runShooter(true, 0, Double.NaN);
@@ -689,6 +751,37 @@ public final class V2Regression {
         T[0] += 20000;
         a.update(in);
         check(a.state.startsWith("ODOMETRY"), "No search without the camera: " + a.state);
+
+        // Vision lock (2026-11-29): tags of the aimed CELL in view -> the camera centers the turret.
+        a.visionLock = true;
+        FieldAimV2.Inputs lk = withFrame(pose(expected, x, y, 90), 2, Double.NaN, 0);
+        lk.minDeg = in.minDeg; lk.maxDeg = in.maxDeg;
+        a.update(lk);
+        check(a.state.startsWith("VISION LOCK") && a.visionLocked(), "Tags in view: vision lock: " + a.state);
+        near(a.goalDeg, expected + 2, 1e-6, "Locked: the goal centers the tags (camera says 2 deg clockwise)");
+        check(a.aimed(expected + 2), "Aimed counts while vision-locked");
+        T[0] += 100;
+        a.update(in);
+        check(a.state.startsWith("VISION LOCK"), "A short dropout keeps the lock (held 300 ms)");
+        near(a.goalDeg, expected + 2, 1e-3, "...and keeps the camera's aim point from odometry");
+        T[0] += 300;
+        a.update(in);
+        check(a.state.startsWith("ODOMETRY") && !a.visionLocked(), "Tags gone: back to odometry: " + a.state);
+        near(a.goalDeg, expected, 1e-6, "...aiming at the fixed CELL again");
+        near(a.targetX(), hx, 1e-9, "The fixed CELL target is restored (x)");
+        FieldAimV2.Inputs j1 = withFrame(pose(expected, x, y, 90), 6, Double.NaN, 0);
+        j1.minDeg = in.minDeg; j1.maxDeg = in.maxDeg;
+        a.update(j1);
+        near(a.goalDeg, expected, 1e-6, "A 6 deg disagreement waits for a second frame (one bad frame cannot jerk the turret)");
+        T[0] += 30;
+        FieldAimV2.Inputs j2 = withFrame(pose(expected, x, y, 90), 6, Double.NaN, 0);
+        j2.minDeg = in.minDeg; j2.maxDeg = in.maxDeg;
+        a.update(j2);
+        near(a.goalDeg, expected + 6, 0.05, "...and locks on once two frames agree");
+        a.setFieldTarget(hx, farY);
+        a.update(in);
+        check(a.state.startsWith("ODOMETRY"), "A CELL switch starts from odometry");
+        a.visionLock = false;
         a.clearTarget();
         check(a.hasTarget() && a.targetX() == hx, "Re-zero keeps the fixed target");
         FieldAimV2.Inputs blind = pose(10, Double.NaN, Double.NaN, Double.NaN);

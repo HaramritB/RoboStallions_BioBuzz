@@ -32,9 +32,10 @@ public class AutoPath extends LinearOpMode {
     // Safety only: if balls or the wall stop the robot first, continue after this long without progress.
     // Time at the wall balls (stall wait, intake pause) cut 30% on 2026-11-13 via WALL_TIME_SCALE.
     // The wall shuffle was removed on 2026-11-14 to save ~1.5 s for the FLOWER.
-    static final double WALL_TIME_SCALE = 0.7;
-    static final long WALL_STALL_NS = Math.round(1_000_000_000L * WALL_TIME_SCALE); // was 1 s
-    static final long WALL_PAUSE_NS = Math.round(1_000_000_000L * WALL_TIME_SCALE); // was 1 s
+    // Halved again on 2026-11-29 (team request: 0.7 -> 0.35 s for each wait at the wall balls).
+    static final double WALL_TIME_SCALE = 0.35;
+    static final long WALL_STALL_NS = Math.round(1_000_000_000L * WALL_TIME_SCALE); // was 1 s, then 0.7 s
+    static final long WALL_PAUSE_NS = Math.round(1_000_000_000L * WALL_TIME_SCALE); // was 1 s, then 0.7 s
     /**
      * Feed window (gate open, balls pushed) for volleys 1 and 3. Run logs of 2026-11-13/14: the
      * ball sensor at the gate last sees a ball 0.3-0.6 s into the window, so 1.25 s keeps 2x margin.
@@ -65,13 +66,18 @@ public class AutoPath extends LinearOpMode {
      * the zone before 30 s. If the robot is not at the FLOWER yet by then, it parks immediately.
      */
     static final double PARK_LEAVE_BY_S = 27.5;
-    // FLOWER shuffle (2026-11-14): once path 7 stops at the FLOWER, shift slightly right, left, back
-    // off and push 1 in past the stop point (heading held, pickup speed, still shooting), so the
-    // intake picks up every ball there. Robot-relative offsets from where the robot actually stopped.
-    static final double FLOWER_SHUFFLE_LEFT_IN = 1.5;
-    static final double FLOWER_SHUFFLE_RIGHT_IN = 1.5;
-    static final double FLOWER_SHUFFLE_BACK_IN = 1.5;
-    static final double FLOWER_SHUFFLE_PUSH_IN = 1.0;
+    // FLOWER shuffle: once path 7 stops at the FLOWER, five short moves (heading held, pickup speed,
+    // still shooting) so the intake picks up every ball there. Team-tweaked route of 2026-11-29: each
+    // waypoint is the visualizer point's offset from the path 7 end point (46.4542, 139.1063), kept
+    // robot-relative {right, forward} inches and applied from where the robot ACTUALLY stopped (the
+    // FLOWER stops it near y = 127.5, short of the visualizer points). Was 1.5 in right/left/back + 1 in push.
+    static final String[] FLOWER_SHUFFLE_NAMES = {"right", "left", "center", "back", "push"};
+    static final double[][] FLOWER_SHUFFLE_STEPS_IN = {
+            {1.9983, 0.1339},   // right  (48.4525, 139.2402)
+            {0.3968, 1.3751},   // left   (46.8510, 140.4814)
+            {-0.7642, 0.2079},  // center (45.6900, 139.3142)
+            {-0.0469, -0.9746}, // back   (46.4073, 138.1317)
+            {0.5816, -0.5478}}; // push   (47.0358, 138.5585)
     // Ends at Pedro's end of path, after this long without 0.25 in of movement, or at the time cap.
     static final long FLOWER_SHUFFLE_STALL_NS = 350_000_000L;
     static final long FLOWER_SHUFFLE_MAX_NS = 1_750_000_000L;
@@ -79,12 +85,15 @@ public class AutoPath extends LinearOpMode {
     // Front touching the y = 0 wall, facing 270: center is half the robot length (423.17683 mm) out.
     private static final Pose START = POSES.of(54.6728, BioBuzzAutoConfig.ROBOT_LENGTH_IN / 2, 270);
     private static final Pose POINT_1 = POSES.of(7.4387, 15.6441, 270);
-    private static final Pose POINT_2 = POSES.of(7.3833, 0.0881, -90.2042);
-    private static final Pose POINT_3 = POSES.of(7.2845, 15.5174, -89.6334);
+    // Team-tweaked 2026-11-29 (was (7.3833, 0.0881)): path 2 aims 3 in short of the old wall point.
+    private static final Pose POINT_2 = POSES.of(7.346, 3.0739, -90.4227);
+    private static final Pose POINT_3 = POSES.of(7.2845, 15.5174, -89.717);
     private static final Pose POINT_4 = POSES.of(26.4473, 15.5231, -90);
     private static final Pose POINT_5 = POSES.of(59.3283, 124.8302, 90);
-    private static final Pose POINT_6 = POSES.of(43.2211, 110.6879, 90);
-    private static final Pose POINT_7 = POSES.of(42.0231, 139.2817, 90);
+    // Team-tweaked 2026-11-29 (was (43.2211, 110.6879) and (42.0231, 139.2817)): the FLOWER pickup lines
+    // up with the FLOWER's center (x 46.75 in the route file).
+    private static final Pose POINT_6 = POSES.of(46.3331, 112.0792, 90);
+    private static final Pose POINT_7 = POSES.of(46.4542, 139.1063, 90);
     private static final Pose POINT_8 = POSES.of(15.7092, 122.0158, 90); // Park
 
     @Override
@@ -290,18 +299,20 @@ public class AutoPath extends LinearOpMode {
         });
     }
 
-    /** Right, then left, back to center, back off, then push FLOWER_SHUFFLE_PUSH_IN past the start, holding heading. */
+    /** The five FLOWER_SHUFFLE_STEPS_IN waypoints from {@code from} (robot-relative), holding its heading. */
     static Path flowerShufflePath(Pose from) {
         double h = from.heading();
         double fx = Math.cos(h), fy = Math.sin(h); // forward: into the FLOWER
-        double lx = -fy, ly = fx;                  // robot left
-        Pose left = shifted(from, lx * FLOWER_SHUFFLE_LEFT_IN, ly * FLOWER_SHUFFLE_LEFT_IN);
-        Pose right = shifted(from, -lx * FLOWER_SHUFFLE_RIGHT_IN, -ly * FLOWER_SHUFFLE_RIGHT_IN);
-        Pose back = shifted(from, -fx * FLOWER_SHUFFLE_BACK_IN, -fy * FLOWER_SHUFFLE_BACK_IN);
-        Pose push = shifted(from, fx * FLOWER_SHUFFLE_PUSH_IN, fy * FLOWER_SHUFFLE_PUSH_IN);
-        return path(line(from, right).constant(from), line(right, left).constant(from),
-                line(left, from).constant(from), line(from, back).constant(from),
-                line(back, push).constant(from));
+        double rx = fy, ry = -fx;                  // robot right
+        Pose[] points = new Pose[FLOWER_SHUFFLE_STEPS_IN.length + 1];
+        points[0] = from;
+        for (int i = 0; i < FLOWER_SHUFFLE_STEPS_IN.length; i++) {
+            double right = FLOWER_SHUFFLE_STEPS_IN[i][0], forward = FLOWER_SHUFFLE_STEPS_IN[i][1];
+            points[i + 1] = shifted(from, rx * right + fx * forward, ry * right + fy * forward);
+        }
+        return path(line(points[0], points[1]).constant(from), line(points[1], points[2]).constant(from),
+                line(points[2], points[3]).constant(from), line(points[3], points[4]).constant(from),
+                line(points[4], points[5]).constant(from));
     }
 
     private static Pose shifted(Pose pose, double dx, double dy) {

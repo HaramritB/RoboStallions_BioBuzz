@@ -97,11 +97,12 @@ shifts every odometry shot (+ = right/clockwise, - = left); it applies to AutoPa
    shot phase, gate) to `/sdcard/FIRST/java/src/Datalogs/autopath_<millis>.csv` on the Control
    Hub. Telemetry shows the file name. Pull with
    `adb pull /sdcard/FIRST/java/src/Datalogs/` after a run.
-3. Collect on paths 1–2 and through the 0.7 s stop at the wall. Path 2 drives
-   all the way to (7.994, 0) and ends on Pedro's end-of-path signal; there is no early
-   stop. As a safety net, if balls block the robot first, it continues after 0.7 s without 0.25 in
+3. Collect on paths 1–2 and through the 0.35 s stop at the wall. Path 2 drives toward
+   (7.346, 3.0739) (team-tweaked 2026-11-29) and ends on Pedro's end-of-path signal; there is no early
+   stop. If balls or the wall block the robot first, it continues after 0.35 s without 0.25 in
    of progress, so the wall can never hang the route. The wall shuffle was removed on 2026-11-14
-   to give the FLOWER more time. (`AutoPath.WALL_TIME_SCALE = 0.7` still scales the stall and pause.)
+   to give the FLOWER more time. (`AutoPath.WALL_TIME_SCALE = 0.35`, halved from 0.7 on 2026-11-29,
+   scales the stall and pause.)
 4. Follow paths 3–5 to the second shooting spot and shoot volley 2 with the full 2.0 s feed
    window. For accuracy the robot stays stopped at least **4 s** after arriving and at least
    **0.5 s** after the feed window ends (`VOLLEY2_MIN_STOP_NS`, `VOLLEY2_HOLD_AFTER_NS`).
@@ -184,10 +185,26 @@ so one bad Limelight frame cannot change the shot, and holds that distance for u
 missing frames before using the 3215 no-tag default. Once the gate opens, latch that RPM for
 the stationary burst. No fixed 4000 RPM/color-based shooting target replaces the measured table.
 
+**TeleOp V2 changes brought into AutoPath (2026-11-29).**
+- **Feed waits for the flywheel (OFF since 2026-12-02, heavier flywheel).** During a volley and during continuous feeding the gate stays open and
+  the intake keeps running, but the transmission holds the next ball while the flywheel is recovering
+  (BOOST) or more than 90 RPM over target (`Robot.feedShouldWait`; off with
+  `BioBuzzAutoConfig.FEED_WAIT_FOR_FLYWHEEL = false`). In TeleOp a 3-ball burst took about 1.0-1.05 s with
+  this, inside the 1.6 s (volley 1) and 2.0 s (volley 2) feed windows. The predictive boost exit and the
+  0.70 shooting feed were already shared through `Robot`.
+- **Vision lock.** Odometry aims the turret; with two or more tags of the aimed CELL in view the Limelight
+  centers it on the tag cluster's center (`HiveTargetV2.clusterCenterTx` from `Robot.clusterTagIds` /
+  `clusterTagTx`), back to odometry 300 ms after the tags leave. Off with `BioBuzzAutoConfig.VISION_LOCK =
+  false`. The camera drift correction still runs as before.
+- **Run log.** `autopath_*.csv` gains `rpm_slope`, `feed_wait`, `center_tx_deg` and `vision_locked`;
+  `turret_state` reads `VISION LOCK` or `ODOMETRY`.
+- **Not changed:** the stable-speed check stays +/-50 RPM for 0.30 s. TeleOp's READY light is +/-25, but a
+  settled flywheel reads within +/-25 only about 22% of loops, so Auto would almost always force-feed.
+
 AutoPath commands the flower ramp servos (`flowerLeft`, and `flowerRight` mirrored as `1 - position`) OFF as soon as INIT is pressed (and again at START). It stays
 OFF through path 5, volley 2 and path 6, deploys ON right before path 7,
 stays ON through path 7 and the FLOWER pickup, and stays ON for the final volley shot from the FLOWER; only the end of the OpMode
-retracts it. The end of the OpMode, STOP or a failure also retracts it. FlowerLever shares TeleOp's ON=0.5/OFF=0.145 positions and
+retracts it. The end of the OpMode, STOP or a failure also retracts it. FlowerLever shares TeleOp's ON=0.33/OFF=0.68 positions and
 PWM-enable/restore behavior. AutoPath (Drive Only) never maps or commands it.
 
 Scoring needs intake, transmission, turret, shooter, torqueservo1, **flower** and
@@ -386,10 +403,13 @@ power, and cancels scheduler commands before reset.
 
 **AutoPath** and **AutoPath (Drive Only)** follow the same eight-segment geometry and
 heading profiles and speeds. Path 2 runs to its end at (7.994, 0), with a 1-second
-no-progress safety stop. The second shooting stop is after path 5. Path 7 targets (42.0421, 139.2817);
+no-progress safety stop. The second shooting stop is after path 5. Path 6 ends at (46.3331, 112.0792) and path 7 targets
+(46.4542, 139.1063), lined up with the FLOWER's center (team-tweaked route, 2026-11-29);
 if the approach stalls for one second without 0.25 inch of new progress, the pickup starts and
 the robot stops there and keeps shooting,
 then keeps shooting at 3180 RPM from the FLOWER (no path 8) until the auto ends. Verify wall and FLOWER contact and total run time on the field.
+The FLOWER shuffle (2026-11-29) is the tweaked route's five waypoints (`AutoPath.FLOWER_SHUFFLE_STEPS_IN`),
+each kept as its offset from the path 7 end point and applied from where the robot actually stops.
 
 ## Earlier scoring integration
 

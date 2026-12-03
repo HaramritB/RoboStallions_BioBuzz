@@ -29,7 +29,7 @@ use the measured defaults; loading them sends no position command during INIT.
 The configured gate servo remains named `torqueservo1`.
 
 In both competition TeleOps, **gamepad 2 right bumper** toggles the flower lever
-**ON=0.5 / OFF=0.145** (`FlowerLever`). Since 2026-11-28 the ramp has **two servos that turn in
+**ON=0.33 / OFF=0.68** (left servo; right gets 0.67 / 0.32) (`FlowerLever`). Since 2026-11-28 the ramp has **two servos that turn in
 opposite directions**: Servo **`flowerLeft`** gets those positions and Servo **`flowerRight`** gets
 the mirror, `1 - position` (OFF 0.855, ON 0.5). The old name `flower` is still accepted for the left
 servo; telemetry warns if either side is missing. It moves to OFF as
@@ -159,7 +159,7 @@ the target position, not servo torque or supply power.
 
 Flower calibration values use separate preferences (`biobuzz_flower_calibration_v1`,
 keys `on` and `off`) and do not change gate calibration. Competition TeleOp uses
-the configured **ON=0.5 / OFF=0.145** `FlowerLever` constants; saving a new calibration pair does
+the configured **ON=0.33 / OFF=0.68** `FlowerLever` constants; saving a new calibration pair does
 not automatically change those competition endpoints.
 
 ## Pollen indicator setup

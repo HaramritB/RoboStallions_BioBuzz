@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.autonomous;
 import org.firstinspires.ftc.teamcode.CameraPoseCorrector;
 import org.firstinspires.ftc.teamcode.FieldGeometry;
 import org.firstinspires.ftc.teamcode.v2.FieldAimV2;
+import org.firstinspires.ftc.teamcode.v2.HiveTargetV2;
 import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.behaviors.EndCondition;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -444,7 +445,8 @@ public final class BioBuzzAutoMechanisms {
             + "turret_req_power,turret_applied_power,turret_limit,target_fresh,target_visible,target_id,tx_deg,"
             + "vision_err_deg,dist_m,frame_age_ms,aimed,still_s,hive_fixes,hive_x,hive_y,pre_aim_deg,shots_fired,"
             + "shooter_rpm,shooter_target_rpm,shooter_mode,shooter_power,cam_dx_in,cam_dy_in,cam_dheading_deg,cam_fixes,"
-            + "intake_power,intake_vel_tps,transmission_power,transmission_vel_tps,ball_present,feed_trigger,tags";
+            + "intake_power,intake_vel_tps,transmission_power,transmission_vel_tps,ball_present,feed_trigger,"
+            + "rpm_slope,feed_wait,center_tx_deg,vision_locked,tags";
 
     /** One CSV row of turret/vision/shot state for AutoPath's run log (empty without real hardware). */
     public String logRow() {
@@ -478,6 +480,10 @@ public final class BioBuzzAutoMechanisms {
         double preAimDeg=Double.NaN;
         /** Last feed powers this adapter commanded (logged; reading them back costs a hub transaction). */
         private double loggedIntakePower, loggedTransmissionPower;
+        /** The feed is holding the next ball for the flywheel (logged). */
+        private boolean feedWaiting;
+        /** Latest cluster-center tx used by the vision lock, or NaN (logged). */
+        private double lockCenterTxDeg=Double.NaN;
         private double lastPoseX=Double.NaN, lastPoseY=Double.NaN;
         private long lastPoseAt=-1, stillSince=-1;
         private Phase phase=Phase.IDLE;
@@ -548,7 +554,7 @@ public final class BioBuzzAutoMechanisms {
             return String.format(java.util.Locale.US,
                     "%s,%d,%.2f,%.1f,%s,%.3f,%.3f,%s,%d,%d,%d,%.2f,%.2f,%.3f,%.0f,%d,%.2f,%d,%.1f,%.1f,%.1f,%d,"
                             + "%.0f,%.0f,%s,%.2f,%.2f,%.2f,%.2f,%d,"
-                            + "%.2f,%.0f,%.2f,%.0f,%d,%s,\"%s\"",
+                            + "%.2f,%.0f,%.2f,%.0f,%d,%s,%.0f,%d,%.2f,%d,\"%s\"",
                     continuousActive ? "CONTINUOUS" : phase.toString(),robot.gateOpen ? 1 : 0,robot.turretDegrees(),robot.turretVelocityDegPerSec(),
                     turretStateForLog(),robot.turretRequestedPower(),robot.turretAppliedPower(),robot.turretPowerLimit(),
                     robot.targetFresh ? 1 : 0,robot.targetVisible ? 1 : 0,robot.targetId,robot.targetTx,
@@ -561,6 +567,7 @@ public final class BioBuzzAutoMechanisms {
                     loggedIntakePower,motorVelocity(robot.intake),
                     loggedTransmissionPower,motorVelocity(robot.transmission),
                     robot.ballPresent ? 1 : 0,feedTrigger.isEmpty() ? "-" : feedTrigger.replace(',',';'),
+                    robot.shooterRpmSlope,feedWaiting ? 1 : 0,lockCenterTxDeg,visionLockedForLog() ? 1 : 0,
                     tags==null ? "" : tags.replace('"','\''));
         }
         @Override public void setShooterIdle(boolean spinning) { idleSpin=spinning; }
@@ -624,7 +631,19 @@ public final class BioBuzzAutoMechanisms {
             in.headingRad=-Math.toRadians(headingCwDeg); // Pedro: CCW radians.
             double rate=turnRateCw!=null ? turnRateCw.getAsDouble() : 0;
             in.omegaRadS=Double.isFinite(rate) ? -Math.toRadians(rate) : 0;
-            in.cameraUsable=false; in.observationFresh=false;
+            // Vision lock (same as TeleOp V2): only fresh frames of the aimed CELL with 2+ of its tags
+            // steer the turret; the target point sits at the odometry range to that CELL.
+            fieldAim.visionLock=BioBuzzAutoConfig.VISION_LOCK;
+            boolean aimedCell=robot.clusterTagId>=0 && CameraPoseCorrector.clusterIsFarCell(robot.clusterTagId)==aimFarCell;
+            lockCenterTxDeg=robot.targetFresh && aimedCell
+                    ? HiveTargetV2.clusterCenterTx(robot.clusterTagIds,robot.clusterTagTx) : Double.NaN;
+            in.cameraUsable=robot.targetFresh;
+            in.observationFresh=robot.targetFresh && aimedCell;
+            in.errorDeg=Double.isFinite(lockCenterTxDeg)
+                    ? (lockCenterTxDeg-Robot.TURRET_AIM_OFFSET_DEG)*Robot.TURRET_VISION_POWER_SIGN : Double.NaN;
+            in.rangeIn=Double.NaN;
+            in.frameTimestamp=robot.targetFrameTimestamp();
+            in.frameAgeMs=robot.targetFrameAgeMs();
             double power=fieldAim.update(in);
             preAimDeg=fieldAim.goalDeg-zero; // Encoder angle of the goal (logged).
             if (drive) robot.setTurretPower(power);
@@ -677,6 +696,7 @@ public final class BioBuzzAutoMechanisms {
         }
 
         private String turretStateForLog() { return odometryAim() && fieldAim!=null ? fieldAim.state : robot.turretAimState(); }
+        private boolean visionLockedForLog() { return odometryAim() && fieldAim!=null && fieldAim.visionLocked(); }
         private boolean aimedForLog() { return odometryAim() ? odometryAimed() : robot.aimedAtTarget(); }
 
         @Override public void control(Kind request) {
@@ -866,7 +886,11 @@ public final class BioBuzzAutoMechanisms {
             boolean intoGate=transmissionPower!=0 && Math.signum(transmissionPower)==Math.signum(INWARD_TRANSMISSION_POWER);
             loggedTransmissionPower=calibrated && !(gateMoving && intoGate) ? transmissionPower : 0;
             // Shooting: feed at the slower constant power so balls are spaced and the flywheel recovers.
-            loggedTransmissionPower=Robot.shootingFeedTransmission(loggedTransmissionPower,open && intoGate);
+            // ...and (same as TeleOp V2) hold the next ball while the flywheel recovers or overshoots.
+            boolean pushing=open && intoGate && loggedTransmissionPower!=0;
+            feedWaiting=pushing && BioBuzzAutoConfig.FEED_WAIT_FOR_FLYWHEEL && robot.feedShouldWait();
+            loggedTransmissionPower=feedWaiting ? 0
+                    : Robot.shootingFeedTransmission(loggedTransmissionPower,open && intoGate);
             robot.transmission.setPower(loggedTransmissionPower);
         }
 
@@ -939,7 +963,7 @@ public final class BioBuzzAutoMechanisms {
                 attempt(() -> { if (robot.shooter!=null) robot.shooter.setPower(0); },first);
             }
             // An always-on intake keeps spinning; the transmission waits for the gate to close.
-            loggedIntakePower=intakeAlways ? INWARD_INTAKE_POWER : 0; loggedTransmissionPower=0;
+            loggedIntakePower=intakeAlways ? INWARD_INTAKE_POWER : 0; loggedTransmissionPower=0; feedWaiting=false;
             attempt(() -> { if (robot.intake!=null) robot.intake.setPower(intakeAlways ? INWARD_INTAKE_POWER : 0); },first);
             attempt(() -> { if (robot.transmission!=null) robot.transmission.setPower(0); },first);
             closeGate(first);
@@ -954,7 +978,7 @@ public final class BioBuzzAutoMechanisms {
             RuntimeException[] first={null};
             attempt(() -> { if (robot.turret!=null) robot.turret.setPower(0); },first);
             attempt(() -> { if (robot.shooter!=null) robot.shooter.setPower(0); },first);
-            loggedIntakePower=0; loggedTransmissionPower=0;
+            loggedIntakePower=0; loggedTransmissionPower=0; feedWaiting=false;
             attempt(() -> { if (robot.intake!=null) robot.intake.setPower(0); },first);
             attempt(() -> { if (robot.transmission!=null) robot.transmission.setPower(0); },first);
             closeGate(first);

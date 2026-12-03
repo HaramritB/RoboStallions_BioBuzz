@@ -32,7 +32,7 @@ import java.util.function.DoubleSupplier;
 public class Robot {
 
     public static final String CODE_VERSION =
-            "BIOBUZZ-FLOWER-ON0.5-OFF0.145-2026-11-14";
+            "BIOBUZZ-FLOWER-ON0.33-OFF0.68-2026-11-29";
 
     public enum Alliance { RED, BLUE }
     public enum BallColor { NONE, YELLOW, RED, BLUE }
@@ -188,7 +188,7 @@ public class Robot {
      * constant power whenever the gate is open, spacing the balls so the flywheel recovers between
      * them. Collecting (gate closed) stays at TRANSMISSION_INDEX_POWER. Tune until all balls fly alike.
      */
-    public static double TRANSMISSION_SHOOT_POWER = 0.75; // Team-tuned 2026-11-25 (was 0.5).
+    public static double TRANSMISSION_SHOOT_POWER = 0.70; // Team-tuned 2026-11-29 (0.75 on 11-25, 0.5 before).
     /** Hub velocity PIDF output scale: 32767 = full power (F = 32767 / max ticks per second). */
     static final double HUB_PIDF_FULL_SCALE = 32767.0;
 
@@ -304,6 +304,8 @@ public class Robot {
     public int clusterTagId = -1;
     /** The tag ids that went into clusterTxDeg (empty when none). */
     public int[] clusterTagIds = new int[0];
+    /** tx (deg) of each tag in clusterTagIds, same order (AutoPath vision lock fits the cluster center). */
+    public double[] clusterTagTx = new double[0];
     private double targetFrameTimestamp;
     private double targetFrameAgeMs;
     // Straight-line camera-to-tag range; NaN means no fresh valid pose.
@@ -764,15 +766,18 @@ public class Robot {
             double clusterSum = 0;
             int clusterCount = 0;
             int[] clusterIds = new int[result.getFiducialResults().size()];
+            double[] clusterTx = new double[clusterIds.length];
             for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
                 int id = tag.getFiducialId();
                 if (!isOurHiveTag(id) || !Double.isFinite(tag.getTargetXDegrees())) continue;
                 if ((id - 30) / 4 != (clusterId - 30) / 4) continue;
                 clusterSum += tag.getTargetXDegrees();
                 clusterIds[clusterCount] = id;
+                clusterTx[clusterCount] = tag.getTargetXDegrees();
                 clusterCount++;
             }
             clusterTagIds = java.util.Arrays.copyOf(clusterIds, clusterCount);
+            clusterTagTx = java.util.Arrays.copyOf(clusterTx, clusterCount);
             clusterTagId = clusterCount > 0 ? clusterId : -1;
             clusterTxDeg = clusterCount > 0 ? clusterSum / clusterCount : Double.NaN;
 
@@ -784,6 +789,7 @@ public class Robot {
             clusterTxDeg = Double.NaN;
             clusterTagId = -1;
             clusterTagIds = new int[0];
+            clusterTagTx = new double[0];
         }
 
         targetFresh = seenNow;
@@ -1710,16 +1716,75 @@ public class Robot {
      * hold between shots matches the hub PIDF exactly.
      */
     private void driveFeedingShooter(double rpm) {
-        double error = rpm - shooterRpm();
+        double measured = shooterRpm();
+        if (!shooterSoftwareControl) feedSamples = 0; // Fresh slope history for each gate opening.
+        shooterRpmSlope = recordFeedSample(System.nanoTime() / 1e6, measured);
+        double error = rpm - measured;
         if (!Double.isFinite(error)) error = 0;
-        if (!shooterFeedBoost && error > FEED_BOOST_ENTER_RPM) shooterFeedBoost = true;
-        else if (shooterFeedBoost && error < FEED_BOOST_EXIT_RPM) shooterFeedBoost = false;
-        shooterCommandedPower = feedingShooterPower(rpm, error, shooterFeedBoost, shooterHubP, shooterHubF);
+        double controlError = feedControlError(error, shooterRpmSlope);
+        if (!shooterFeedBoost && controlError > FEED_BOOST_ENTER_RPM) shooterFeedBoost = true;
+        else if (shooterFeedBoost && controlError < FEED_BOOST_EXIT_RPM) shooterFeedBoost = false;
+        shooterCommandedPower = feedingShooterPower(rpm, controlError, shooterFeedBoost, shooterHubP, shooterHubF);
         if (!shooterSoftwareControl) {
             shooter.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER); // Raw power; the encoder still reads.
             shooterSoftwareControl = true;
         }
         shooter.setPower(shooterCommandedPower);
+    }
+
+    /*
+     * Recovery overshoot (2026-11-29 TeleOp shot logs): the velocity reading lags the flywheel by
+     * ~60 ms, so full power stayed on until the reading was within 60 RPM while the flywheel was
+     * really ~200 RPM further on. It then overshot to 3340-3470 RPM (target ~3225) and, with no
+     * braking, coasted down for 300-500 ms, so the next ball left 3-7% fast. While the flywheel is
+     * clearly speeding up, the controller now acts on where the reading will be FEED_BOOST_LEAD_S
+     * from now. Steady holding and the drop when a ball goes through are unchanged.
+     */
+    public static boolean FEED_BOOST_PREDICT = true;
+    public static double FEED_BOOST_LEAD_S = 0.10; // Simulated with 30-60 ms reading lag: no undershoot, balls within ~2%.
+    /** Only predict above this acceleration; one 42.9 RPM reading step over the window is below it. */
+    public static double FEED_PREDICT_MIN_SLOPE_RPM_S = 1500;
+    /** Slope is measured over at least this long so reading steps do not look like acceleration. */
+    public static double FEED_SLOPE_WINDOW_MS = 50;
+    /** Flywheel speed-up rate while feeding (RPM/s), for telemetry/logs. */
+    public double shooterRpmSlope;
+    private final double[] feedT = new double[16], feedRpm = new double[16];
+    private int feedSamples, feedNext;
+
+    /** Error the feeding controller acts on: the predicted error while clearly accelerating. */
+    public static double feedControlError(double errorRpm, double slopeRpmS) {
+        if (FEED_BOOST_PREDICT && Double.isFinite(slopeRpmS) && slopeRpmS > FEED_PREDICT_MIN_SLOPE_RPM_S) {
+            return errorRpm - slopeRpmS * FEED_BOOST_LEAD_S;
+        }
+        return errorRpm;
+    }
+
+    /** Store one reading; returns RPM/s against the newest reading at least FEED_SLOPE_WINDOW_MS old (else 0). */
+    private double recordFeedSample(double nowMs, double rpm) {
+        double slope = 0;
+        for (int age = 0; age < feedSamples; age++) {
+            int i = ((feedNext - 1 - age) % feedT.length + feedT.length) % feedT.length;
+            double dt = nowMs - feedT[i];
+            if (dt >= FEED_SLOPE_WINDOW_MS) {
+                slope = (rpm - feedRpm[i]) / (dt / 1000.0);
+                break;
+            }
+        }
+        feedT[feedNext] = nowMs;
+        feedRpm[feedNext] = rpm;
+        feedNext = (feedNext + 1) % feedT.length;
+        feedSamples = Math.min(feedSamples + 1, feedT.length);
+        return Double.isFinite(slope) ? slope : 0;
+    }
+
+    /** Flywheel this far ABOVE target counts as not ready for the next ball (overshoot), RPM. */
+    public static double FEED_OVERSPEED_RPM = 90;
+
+    /** The shooting feed should hold the next ball: recovering (feed boost) or overshooting. */
+    public boolean feedShouldWait() {
+        if (!shooterOn) return false;
+        double over = shooterRpm() - (targetRpm + rpmTrim);
+        return shooterFeedBoost || (Double.isFinite(over) && over > FEED_OVERSPEED_RPM);
     }
 
     /** Feeding power: full while boosting, else the hub PIDF law (F*target + P*error) in software. */
@@ -1754,6 +1819,28 @@ public class Robot {
                                                   double shootPower) {
         if (!pushingThroughOpenGate || transmissionPower == 0) return transmissionPower;
         return Math.signum(transmissionPower) * shootPower;
+    }
+
+    /*
+     * Feed waits for the flywheel (2026-11-29 TeleOp shot log + video): at a constant 0.75 feed the
+     * balls went through back to back, the flywheel sat at full power the whole burst and still fell
+     * to 2570-3100 RPM (target ~3225), so ball 1 flew right and the rest went 4-20% slow, fanning
+     * out low and short. Now, while the flywheel is recovering (feed boost on: more than
+     * FEED_BOOST_ENTER_RPM below target, until within FEED_BOOST_EXIT_RPM), the transmission holds
+     * the next ball (power 0) and resumes at the shooting power once the flywheel is back. It also
+     * waits while the flywheel is more than FEED_OVERSPEED_RPM above target (feedShouldWait).
+     * OFF since 2026-12-02 (team request): the flywheel's inertia was raised a lot, so a ball takes far
+     * less speed off it; the feed runs at a constant shooting power again. true = pause between balls.
+     */
+    public static boolean FEED_WAIT_FOR_FLYWHEEL = false;
+
+    /** Shooting feed that pauses while the flywheel is not ready (flywheelRecovering = feedShouldWait()). */
+    public static double shootingFeedTransmission(double transmissionPower, boolean pushingThroughOpenGate,
+                                                  double shootPower, boolean flywheelRecovering) {
+        if (pushingThroughOpenGate && transmissionPower != 0 && FEED_WAIT_FOR_FLYWHEEL && flywheelRecovering) {
+            return 0;
+        }
+        return shootingFeedTransmission(transmissionPower, pushingThroughOpenGate, shootPower);
     }
 
     /** Record PIDF coefficients written to the hub elsewhere (V2 voltage compensation). */

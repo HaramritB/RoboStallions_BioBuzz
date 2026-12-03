@@ -1,6 +1,6 @@
 {
   "version": "2.0.0",
-  "timestamp": "2026-11-14T03:40:11.131427Z",
+  "timestamp": "2026-11-30T03:01:45.270991Z",
   "startPoint": {
     "x": 54.6728,
     "y": 8.3303,
@@ -41,8 +41,8 @@
       "id": "autopath-seg-2",
       "name": "Path 2 - into wall balls",
       "endPoint": {
-        "x": 7.3833,
-        "y": 0.0881,
+        "x": 7.346,
+        "y": 3.0739,
         "name": "point2"
       },
       "controlPoints": [],
@@ -131,8 +131,8 @@
       "id": "autopath-seg-11",
       "name": "Path 6 - under FLOWER",
       "endPoint": {
-        "x": 43.2211,
-        "y": 110.6879,
+        "x": 46.3331,
+        "y": 112.0792,
         "name": "point6"
       },
       "controlPoints": [],
@@ -152,8 +152,8 @@
       "id": "autopath-seg-12",
       "name": "Path 7 - FLOWER intake",
       "endPoint": {
-        "x": 42.0231,
-        "y": 139.2817,
+        "x": 46.4542,
+        "y": 139.1063,
         "name": "point7"
       },
       "controlPoints": [],
@@ -173,8 +173,8 @@
       "id": "autopath-flower-shuffle-1",
       "name": "FLOWER shuffle 1 - right",
       "endPoint": {
-        "x": 43.5231,
-        "y": 139.2817,
+        "x": 48.4525,
+        "y": 139.2402,
         "name": "right"
       },
       "controlPoints": [],
@@ -194,8 +194,8 @@
       "id": "autopath-flower-shuffle-2",
       "name": "FLOWER shuffle 2 - left",
       "endPoint": {
-        "x": 40.5231,
-        "y": 139.2817,
+        "x": 46.851,
+        "y": 140.4814,
         "name": "left"
       },
       "controlPoints": [],
@@ -215,8 +215,8 @@
       "id": "autopath-flower-shuffle-3",
       "name": "FLOWER shuffle 3 - center",
       "endPoint": {
-        "x": 42.0231,
-        "y": 139.2817,
+        "x": 45.69,
+        "y": 139.3142,
         "name": "center"
       },
       "controlPoints": [],
@@ -236,8 +236,8 @@
       "id": "autopath-flower-shuffle-4",
       "name": "FLOWER shuffle 4 - back",
       "endPoint": {
-        "x": 42.0231,
-        "y": 137.7817,
+        "x": 46.4073,
+        "y": 138.1317,
         "name": "back"
       },
       "controlPoints": [],
@@ -257,8 +257,8 @@
       "id": "autopath-flower-shuffle-5",
       "name": "FLOWER shuffle 5 - push",
       "endPoint": {
-        "x": 42.0231,
-        "y": 140.2817,
+        "x": 47.0358,
+        "y": 138.5585,
         "name": "push"
       },
       "controlPoints": [],

@@ -25,7 +25,18 @@ public final class BioBuzzAutoConfig {
     public static final double SHOOT_SPINUP_TIMEOUT_S = 6.0;
     // Continuous feed window AFTER the gate has finished opening; tune from robot trials.
     public static final double SHOOT_BURST_SECONDS = 2.0;
+    // Stays +/-50 (TeleOp V2's READY light is +/-25): Auto needs 0.30 s in a row inside the band, and
+    // a settled flywheel reads within +/-25 only ~22% of loops (2026-11-29 TeleOp shot logs, 42.9 RPM steps).
     public static final double SHOOT_READY_RPM_TOLERANCE = 50.0;
+    // Same as TeleOp V2 (2026-11-29): the transmission holds the next ball while the flywheel is
+    // recovering (BOOST) or more than Robot.FEED_OVERSPEED_RPM over target. A 3-ball burst took
+    // ~1.0-1.05 s with this in TeleOp, inside the 1.6 s / 2.0 s feed windows. false = constant feed.
+    // OFF since 2026-12-02 (team request, much heavier flywheel), same as TeleOp V2.
+    public static boolean FEED_WAIT_FOR_FLYWHEEL = false;
+    // Same as TeleOp V2 (2026-11-29): odometry aims the turret; with 2+ tags of the aimed CELL in
+    // view the Limelight centers it on the tag cluster, back to odometry 300 ms after they leave.
+    // false = odometry only (the pre-2026-11-29 AutoPath behavior).
+    public static final boolean VISION_LOCK = true;
     public static final double SHOOT_READY_STABLE_SECONDS = 0.30;
     // Minimum time stopped at a shooting spot before feeding, so the turret settles after the chassis stops.
     public static final double SHOOT_MIN_SPINUP_SECONDS = 0.30;

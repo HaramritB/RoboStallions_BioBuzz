@@ -33,7 +33,12 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
     // Edit these in Robot.java (V2_TELEOP_SHOOTER_P/F): Flywheel Tuning starts from the same F.
     static final double SHOOTER_P = Robot.V2_TELEOP_SHOOTER_P;
     static final double SHOOTER_REFERENCE_F = Robot.V2_TELEOP_SHOOTER_F;
-    static final double SHOOTER_READY_TOLERANCE_RPM = 10.0;
+    /**
+     * READY window. The shooter encoder reads speed in 42.9 RPM steps (Robot.SHOOTER_RPM_STEP), so a
+     * +/-10 window could never be met at some targets (3226 or 3235: the nearest readings are 11-22 RPM
+     * away) and READY/rumble never came. +/-25 always contains at least one reading step (2026-11-28).
+     */
+    static final double SHOOTER_READY_TOLERANCE_RPM = 25.0;
 
     protected abstract Robot.Alliance teleOpAlliance();
 
@@ -54,6 +59,7 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
         ShotSequencerV2 sequencer = new ShotSequencerV2();
         ShooterCalibrationV2 calibration = new ShooterCalibrationV2();
         ShotLoggerV2 logger = new ShotLoggerV2();
+        ShotTraceV2 shotTrace = ShotTraceV2.open(); // Per-loop flywheel/feed CSV while the shooter is on.
         boolean autoAim = true;
         double shootFeedPower = Robot.TRANSMISSION_SHOOT_POWER; // LB + D-pad left/right adjusts it.
         ShootingToggle shooting = new ShootingToggle();
@@ -170,15 +176,19 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                     robot.gateOpen = false;
                 }
                 // Ball hold: RT/LT released, not shooting, gate closed, ball seen -> intake inward at 0.15.
-                robot.intake.setPower(heldIntake == 0 && !shooting.active
+                double intakeCmd = heldIntake == 0 && !shooting.active
                         ? Robot.ballHoldIntake(sequencer.intakePower, sequencer.gateOpen, robot.ballPresent)
-                        : sequencer.intakePower);
+                        : sequencer.intakePower;
+                robot.intake.setPower(intakeCmd);
                 double transmissionCmd = rtIntakeTransmission(sequencer.transmissionPower, heldIntake,
                         sequencer.gateOpen, robot.ballPresent);
-                // Shooting: feed at the slower constant power so balls are spaced (never stopped).
+                // Shooting: feed at the shooting power, but hold the next ball while the flywheel
+                // recovers from the last one or overshoots, so every ball leaves at the same speed.
                 transmissionCmd = Robot.shootingFeedTransmission(transmissionCmd, sequencer.gateOpen
-                        && Math.signum(transmissionCmd) == Math.signum(ShotSequencerV2.INWARD_TRANSMISSION), shootFeedPower);
+                        && Math.signum(transmissionCmd) == Math.signum(ShotSequencerV2.INWARD_TRANSMISSION), shootFeedPower,
+                        robot.feedShouldWait());
                 robot.transmission.setPower(transmissionCmd);
+                shotTrace.loop(v2, shooting.active, sequencer, transmissionCmd, shootFeedPower, intakeCmd);
 
                 boolean readyNow = robot.shooterOn && sequencer.ready && robot.gateCalibrated();
                 if (readyNow && !wasReady) operator.rumble(200);
@@ -189,11 +199,11 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                     lastTelemetryMs = now;
                     telemetry.addData("READY", readyNow ? "YES - shoot" : !robot.shooterOn ? "shooter off (A)"
                             : !robot.gateCalibrated() ? "no: gate calibration"
-                            : !sequencer.speedStable ? "no: speed stability (+/-10 RPM for 150 ms)" : "no: turret aim");
+                            : !sequencer.speedStable ? String.format(java.util.Locale.US, "no: speed stability (+/-%.0f RPM for 150 ms)", SHOOTER_READY_TOLERANCE_RPM) : "no: turret aim");
                     telemetry.addData("Shot", "%s; gate %s; auto-aim %s", sequencer.phase,
                             sequencer.gateOpen ? "OPEN" : "CLOSED", autoAim ? "ON" : "OFF");
-                    telemetry.addData("Speed stable", "%s (+/-10 RPM for %.0f ms); manual X/RT feed",
-                            sequencer.speedStable ? "YES" : "NO", ShotSequencerV2.READY_STABLE_MS);
+                    telemetry.addData("Speed stable", "%s (+/-%.0f RPM for %.0f ms); manual X/RT feed",
+                            sequencer.speedStable ? "YES" : "NO", SHOOTER_READY_TOLERANCE_RPM, ShotSequencerV2.READY_STABLE_MS);
                     telemetry.addData("Shooting (X)", shooting.active
                             ? "ON: gate open, intake feeding, LED purple (X again stops)"
                             : String.format(java.util.Locale.US, "OFF (X starts it when shooter is within +/-%.0f RPM)", GATE_OPEN_RPM));
@@ -202,8 +212,11 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                     telemetry.addData("Calibration", calibration.enabled()
                             ? "ON: fixed table RPM (left stick click exits)" : "OFF: following distance table");
                     telemetry.addData("RPM trim controls", "Up/Down +/-10; LB+Up/Down +/-1; BACK clears");
-                    telemetry.addData("Shoot feed speed", "%.2f (LB + D-pad left/right -/+%.2f)", shootFeedPower, SHOOT_FEED_STEP);
+                    telemetry.addData("Shoot feed speed", "%.2f (LB + D-pad left/right -/+%.2f)%s", shootFeedPower, SHOOT_FEED_STEP,
+                            Robot.FEED_WAIT_FOR_FLYWHEEL ? (robot.feedShouldWait() && sequencer.gateOpen
+                                    ? "; WAITING for flywheel" : "; waits for flywheel between balls") : "");
                     telemetry.addData("Shot table log", logger.lastMessage);
+                    telemetry.addData("Shot trace", "%s (%d rows)", shotTrace.fileName, shotTrace.rows);
                     v2.addTelemetry(telemetry);
                     telemetry.addData("Pollen", robot.ballPresent ? "present (%.1f cm)" : "none (%.1f cm)",
                             robot.ballDistanceCm);
@@ -216,6 +229,7 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
         } finally {
             robot.stop();
             if (v2.cameraLog != null) v2.cameraLog.close();
+            shotTrace.close();
         }
     }
 

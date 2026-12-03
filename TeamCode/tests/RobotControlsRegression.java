@@ -329,7 +329,7 @@ public final class RobotControlsRegression {
                 "Above target the hold power drops below the feedforward (P term negative)");
 
         // Shooting feed: constant slower transmission power with the gate open, never stopped.
-        near(Robot.TRANSMISSION_SHOOT_POWER, 0.75, "Shooting feed power defaults to 0.75");
+        near(Robot.TRANSMISSION_SHOOT_POWER, 0.70, "Shooting feed power defaults to 0.70");
         near(Robot.shootingFeedTransmission(-1, true), -Robot.TRANSMISSION_SHOOT_POWER, "Feeding through the open gate runs at the shooting power");
         near(Robot.shootingFeedTransmission(-1, false), -1, "Gate closed (collecting) keeps full power");
         near(Robot.shootingFeedTransmission(0.3, false), 0.3, "Backing balls off is unchanged");

@@ -20,9 +20,10 @@ public final class FlowerLever {
     /** The old single-servo name, still accepted for the left servo. */
     public static final String LEGACY_NAME = "flower";
 
-    /** LEFT servo positions; the right servo gets 1 - these. */
-    public static final double DEPLOYED_POSITION = 0.5;
-    public static final double RETRACTED_POSITION = 0.145;
+    /** LEFT servo positions; the right servo gets 1 - these (team-calibrated 2026-11-29: ON left 0.33 /
+     *  right 0.67, OFF left 0.68 / right 0.32). */
+    public static final double DEPLOYED_POSITION = 0.33;
+    public static final double RETRACTED_POSITION = 0.68;
     /** Where both servos are put to mount the horns / find the endpoints. */
     public static final double CENTER_POSITION = 0.5;
 

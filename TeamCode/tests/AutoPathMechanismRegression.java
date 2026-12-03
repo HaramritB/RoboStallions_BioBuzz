@@ -128,7 +128,7 @@ public final class AutoPathMechanismRegression {
                     "No wall shuffle: path 2's end stops the drive and keeps intaking during the pause");
             advance(AutoPath.WALL_PAUSE_NS/1e9-.001);
             check(follower.pathsStarted==2 && hardware.output==BioBuzzAutoMechanisms.Kind.COLLECT,
-                    "Keep the (0.7 s) wall pause with intake");
+                    "Keep the (0.35 s) wall pause with intake");
             advance(.001); drain();
             for (int path=3; path<=5; path++) {
                 check(follower.pathsStarted==path && hardware.intakeOn(),

@@ -455,6 +455,26 @@ public final class RobotV2 {
         return (hive.txDeg - Robot.TURRET_AIM_OFFSET_DEG) * Robot.TURRET_VISION_POWER_SIGN;
     }
 
+    /**
+     * Vision lock (2026-11-29, team request): odometry aims the turret until our aimed CELL's tags
+     * are in view, then the Limelight centers the turret on the tag cluster's center; when the tags
+     * leave view (FieldAimV2.VISION_LOCK_HOLD_MS) it goes back to odometry. Needs 2+ tags of the
+     * aimed CELL so a partial view cannot pull the aim off center. false = odometry only.
+     */
+    public static boolean VISION_LOCK = true;
+
+    /** Turret-frame error to the aimed cluster's CENTER, degrees clockwise, or NaN (fewer than 2 tags). */
+    public double lockErrorDeg() {
+        if (!Double.isFinite(hive.centerTxDeg)) return Double.NaN;
+        return (hive.centerTxDeg - Robot.TURRET_AIM_OFFSET_DEG) * Robot.TURRET_VISION_POWER_SIGN;
+    }
+
+    /** The frame's cluster is the CELL the turret is aiming at (odometry picks the CELL by field half). */
+    boolean seeingAimedCell() {
+        if (hive.cell == HiveTargetV2.Cell.NONE) return false;
+        return CameraPoseCorrector.clusterIsFarCell(clusterTagId(hive.cell, robot.alliance)) == aimFarCell;
+    }
+
     /** Horizontal range estimate for aiming, inches, or NaN. */
     public double aimRangeIn() {
         if (!Double.isFinite(hive.distanceM)) return Double.NaN;
@@ -481,9 +501,18 @@ public final class RobotV2 {
         in.headingRad = headingRad;
         in.omegaRadS = omegaRadS;
         in.cameraUsable = cameraUsable;
-        in.observationFresh = frameFresh && hive.cell != HiveTargetV2.Cell.NONE;
-        in.errorDeg = visionErrorDeg();
-        in.rangeIn = aimRangeIn();
+        if (odometryAim) {
+            // Vision lock: only frames of the aimed CELL with a cluster-center estimate; the target
+            // point is placed at the odometry range to that CELL (the tag distance is a slant range).
+            aim.visionLock = VISION_LOCK;
+            in.observationFresh = frameFresh && seeingAimedCell();
+            in.errorDeg = lockErrorDeg();
+            in.rangeIn = Double.NaN;
+        } else {
+            in.observationFresh = frameFresh && hive.cell != HiveTargetV2.Cell.NONE;
+            in.errorDeg = visionErrorDeg();
+            in.rangeIn = aimRangeIn();
+        }
         in.frameTimestamp = frameTimestamp;
         in.frameAgeMs = frameAgeMs;
         double autoPower = aim.update(in);

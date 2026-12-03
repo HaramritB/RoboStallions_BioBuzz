@@ -27,16 +27,16 @@ public final class AutoPathRegression {
         assertRegistered(BioBuzzAuto.class, "BioBuzz Auto"); // Replaced by the teammate's Pedro route.
         Path[] paths = {AutoPath.path1(), AutoPath.path2(), AutoPath.path3(), AutoPath.path4(),
                 AutoPath.path5(), AutoPath.path6(), AutoPath.path7(), AutoPath.path8()};
-        double[][] xy = {{54.6728, 423.17683 / 25.4 / 2}, {7.4387, 15.6441}, {7.3833, 0.0881}, {7.2845, 15.5174},
-                {26.4473, 15.5231}, {59.3283, 124.8302}, {43.2211, 110.6879},
-                {42.0231, 139.2817}, {15.7092, 122.0158}};
+        double[][] xy = {{54.6728, 423.17683 / 25.4 / 2}, {7.4387, 15.6441}, {7.346, 3.0739}, {7.2845, 15.5174},
+                {26.4473, 15.5231}, {59.3283, 124.8302}, {46.3331, 112.0792},
+                {46.4542, 139.1063}, {15.7092, 122.0158}};
         for (int i = 0; i < paths.length; i++) {
             assertPoint(paths[i].get(0), xy[i][0], xy[i][1]);
             assertPoint(paths[i].get(1), xy[i + 1][0], xy[i + 1][1]);
         }
         assertHeading(paths[0].heading(.5), Math.toRadians(270));
-        assertHeading(paths[1].heading(.5), Math.atan2(0.0881 - 15.6441, 7.3833 - 7.4387));
-        assertHeading(paths[2].heading(.5), Math.atan2(15.5174 - 0.0881, 7.2845 - 7.3833) + Math.PI);
+        assertHeading(paths[1].heading(.5), Math.atan2(3.0739 - 15.6441, 7.346 - 7.4387));
+        assertHeading(paths[2].heading(.5), Math.atan2(15.5174 - 3.0739, 7.2845 - 7.346) + Math.PI);
         assertHeading(paths[3].heading(.5), -Math.PI / 2);
         assertHeading(paths[4].heading(0), -Math.PI / 2);
         assertHeading(paths[4].heading(1), Math.PI / 2);
@@ -116,9 +116,9 @@ public final class AutoPathRegression {
                 follower.atEnd = true;
             }
             int stopsBeforePause = drive.stops;
-            if (AutoPath.WALL_STALL_NS != 700_000_000L || AutoPath.WALL_PAUSE_NS != 700_000_000L
+            if (AutoPath.WALL_STALL_NS != 350_000_000L || AutoPath.WALL_PAUSE_NS != 350_000_000L
                     || AutoPath.SPEED_FRACTION != 0.90) {
-                throw new AssertionError("Wall stall and pause stay 0.7 s; route speed is 90%");
+                throw new AssertionError("Wall stall and pause are 0.35 s (halved 2026-11-29); route speed is 90%");
             }
             tickRoute();
             if (!follower.idle() || drive.stops <= stopsBeforePause || follower.pathsStarted != 2) {
@@ -176,24 +176,32 @@ public final class AutoPathRegression {
             Path shuffle = follower.currentPath();
             assertPoint(shuffle.get(0), atFlower.x(), atFlower.y());
             double h = atFlower.heading();
-            assertPoint(shuffle.endPose(), atFlower.x() + AutoPath.FLOWER_SHUFFLE_PUSH_IN * Math.cos(h),
-                    atFlower.y() + AutoPath.FLOWER_SHUFFLE_PUSH_IN * Math.sin(h));
+            // Team-tweaked shuffle (2026-11-29): five robot-relative {right, forward} waypoints from the stop.
+            double[][] steps = AutoPath.FLOWER_SHUFFLE_STEPS_IN;
+            double rx = Math.sin(h), ry = -Math.cos(h), fx = Math.cos(h), fy = Math.sin(h);
+            double[] last = steps[steps.length - 1];
+            assertPoint(shuffle.endPose(), atFlower.x() + rx * last[0] + fx * last[1],
+                    atFlower.y() + ry * last[0] + fy * last[1]);
             assertHeading(shuffle.heading(.5), h);
-            // Right first, then left (robot-relative; robot right = (sin h, -cos h)).
-            double firstSide = -Math.sin(h) * (shuffle.get(0.1).x() - atFlower.x()) + Math.cos(h) * (shuffle.get(0.1).y() - atFlower.y());
-            if (firstSide >= 0) throw new AssertionError("The FLOWER shuffle must move RIGHT first, then left");
-            double maxLeft = 0, maxRight = 0, maxBack = 0;
+            for (int i = 0; i < steps.length; i++) {
+                // The shuffle passes through every waypoint (sampled; segments are split by length).
+                double wx = atFlower.x() + rx * steps[i][0] + fx * steps[i][1];
+                double wy = atFlower.y() + ry * steps[i][0] + fy * steps[i][1];
+                double closest = Double.POSITIVE_INFINITY;
+                for (int k = 0; k <= 2000; k++) {
+                    Pose q = shuffle.get(k / 2000.0);
+                    closest = Math.min(closest, Math.hypot(q.x() - wx, q.y() - wy));
+                }
+                if (closest > 0.02) throw new AssertionError("The FLOWER shuffle misses waypoint " + i + " by " + closest + " in");
+            }
+            double firstRight = rx * (shuffle.get(0.1).x() - atFlower.x()) + ry * (shuffle.get(0.1).y() - atFlower.y());
+            if (firstRight <= 0) throw new AssertionError("The FLOWER shuffle moves RIGHT first");
+            double farthest = 0;
             for (int i = 0; i <= 400; i++) {
                 Pose q = shuffle.get(i / 400.0);
-                double dx = q.x() - atFlower.x(), dy = q.y() - atFlower.y();
-                double left = -Math.sin(h) * dx + Math.cos(h) * dy;
-                maxLeft = Math.max(maxLeft, left); maxRight = Math.max(maxRight, -left);
-                maxBack = Math.max(maxBack, -(Math.cos(h) * dx + Math.sin(h) * dy));
+                farthest = Math.max(farthest, Math.hypot(q.x() - atFlower.x(), q.y() - atFlower.y()));
             }
-            if (Math.abs(maxLeft - AutoPath.FLOWER_SHUFFLE_LEFT_IN) > 0.05 || Math.abs(maxRight - AutoPath.FLOWER_SHUFFLE_RIGHT_IN) > 0.05
-                    || Math.abs(maxBack - AutoPath.FLOWER_SHUFFLE_BACK_IN) > 0.05 || maxLeft > 2 || maxRight > 2 || maxBack > 2) {
-                throw new AssertionError("The FLOWER shuffle is slight: " + maxLeft + " / " + maxRight + " / " + maxBack);
-            }
+            if (farthest > 2.5) throw new AssertionError("The FLOWER shuffle stays within 2.5 in of the stop: " + farthest);
             // Pressed into the FLOWER: no movement, so the shuffle ends after its stall window.
             now[0] += AutoPath.FLOWER_SHUFFLE_STALL_NS - 1_000_000L;
             tickRoute();

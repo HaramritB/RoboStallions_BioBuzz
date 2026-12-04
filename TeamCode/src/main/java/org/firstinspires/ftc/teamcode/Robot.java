@@ -159,8 +159,8 @@ public class Robot {
      * starts from this F, so tuner results and V2 TeleOp stay on the same numbers. Original
      * OpModes and V2 Auto keep SHOOTER_P / SHOOTER_F above.
      */
-    public static final double V2_TELEOP_SHOOTER_P = 180.0; // 90 before 2026-11-12; 180 looked better on video.
-    public static final double V2_TELEOP_SHOOTER_F = 12.71;
+    public static final double V2_TELEOP_SHOOTER_P = 320.0; // 90 before 2026-11-12; 180 looked better on video.
+    public static final double V2_TELEOP_SHOOTER_F = 11.9598;
 
     // ---- Feeding flywheel controller (2026-11-24) -------------------------------------------
     /*

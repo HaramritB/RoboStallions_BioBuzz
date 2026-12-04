@@ -82,6 +82,39 @@ public final class V2Regression {
         near(BioBuzzTeleOpV2.rtIntakeTransmission(in, rt, true, true), in, 0, "Gate open (X shooting): keeps feeding with a ball present");
         near(BioBuzzTeleOpV2.rtIntakeTransmission(-in, Robot.INTAKE_POWER, false, true), -in, 0, "LT (outward) is unchanged");
         near(BioBuzzTeleOpV2.rtIntakeTransmission(in, 0, false, true), in, 0, "Without RT nothing changes (e.g. X feeding)");
+        near(Robot.INTAKE_COLLECT_POWER, 0.7, 0, "Collecting intake power is 0.7");
+        near(Robot.TRANSMISSION_COLLECT_POWER, 0.7, 0, "Collecting transmission power is 0.7");
+        near(Robot.INTAKE_BALL_SEEN_POWER, 0.7, 0, "Ball-seen intake power is 0.7");
+        near(BioBuzzTeleOpV2.collectPower(-1.0, 0.7, 0.4, false, rt, false, false), -0.7, 1e-12, "RT collecting: collect power, inward");
+        near(BioBuzzTeleOpV2.collectPower(-1.0, 0.7, 0.4, true, rt, false, false), -0.4, 1e-12, "RT collecting + ball seen: ball-seen power");
+        near(BioBuzzTeleOpV2.collectPower(Math.signum(in) * 0.5, 0.7, 0.8, true, rt, false, false), Math.signum(in) * 0.8, 1e-12,
+                "Ball-seen power may be higher than collect power");
+        near(BioBuzzTeleOpV2.collectPower(-1.0, 0.7, 0.4, true, rt, true, true), -1.0, 0, "X shooting keeps full intake power");
+        near(BioBuzzTeleOpV2.collectPower(-1.0, 0.7, 0.4, false, rt, false, true), -1.0, 0, "Gate open keeps full power");
+        near(BioBuzzTeleOpV2.collectPower(1.0, 0.7, 0.4, true, Robot.INTAKE_POWER, false, false), 1.0, 0, "LT eject stays at full power");
+        near(BioBuzzTeleOpV2.collectPower(-0.15, 0.7, 0.4, true, 0, false, false), -0.15, 0, "Ball hold (no RT) is unchanged");
+        // Collect Power Tuner: same rule as TeleOp V2, values start from Robot.java.
+        double[] code = CollectPowerTuner.codeValues();
+        check(Arrays.equals(code, new double[]{0.7, 0.7, 0.7, 0.5}), "Tuner starts from Robot.java: " + Arrays.toString(code));
+        near(CollectPowerTuner.adjusted(0.7, 0.05, false, true), 0.75, 1e-12, "Tuner: right tap +0.05");
+        near(CollectPowerTuner.adjusted(0.7, 0.01, true, false), 0.69, 1e-12, "Tuner: left tap -0.01");
+        near(CollectPowerTuner.adjusted(0.98, 0.05, false, true), 1.0, 0, "Tuner: clamped at 1.0");
+        near(CollectPowerTuner.adjusted(0.02, 0.05, true, false), 0.0, 0, "Tuner: clamped at 0");
+        double[] tuned = {0.6, 0.65, 0.3, 0.45};
+        double[] collect = CollectPowerTuner.powers(tuned, true, false, false);
+        near(collect[0], -0.6, 1e-12, "Tuner RT: intake at collect power, inward");
+        near(collect[1], Math.signum(in) * 0.65, 1e-12, "Tuner RT: transmission at collect power, inward");
+        double[] seen = CollectPowerTuner.powers(tuned, true, false, true);
+        near(seen[0], -0.3, 1e-12, "Tuner RT + ball: intake at ball-seen power");
+        near(seen[1], Math.signum(in) * 0.45, 1e-12, "Tuner RT + ball: transmission at ball-seen power");
+        double[] eject = CollectPowerTuner.powers(tuned, false, true, true);
+        near(eject[0], Robot.INTAKE_POWER, 0, "Tuner LT: intake ejects at full power");
+        near(eject[1], -in, 0, "Tuner LT: transmission ejects at full power");
+        double[] idle = CollectPowerTuner.powers(tuned, false, false, true);
+        near(idle[0], -Robot.INTAKE_BALL_HOLD_POWER, 1e-12, "Tuner idle + ball: 0.15 hold like TeleOp V2");
+        near(idle[1], 0, 0, "Tuner idle: transmission off");
+        double[] off = CollectPowerTuner.powers(tuned, false, false, false);
+        near(off[0], 0, 0, "Tuner idle, no ball: intake off");
         Gamepad pad = new Gamepad();
         pad.right_stick_x = 1;
         near(BioBuzzTeleOpV2.manualTurretPower(pad), 0, 0,

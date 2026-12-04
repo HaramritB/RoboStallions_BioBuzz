@@ -179,9 +179,16 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                 double intakeCmd = heldIntake == 0 && !shooting.active
                         ? Robot.ballHoldIntake(sequencer.intakePower, sequencer.gateOpen, robot.ballPresent)
                         : sequencer.intakePower;
+                // RT collecting (gate closed, not shooting): intake and transmission at the collect
+                // powers (0.7), switching to the ball-seen powers once the ball sensor sees a ball.
+                intakeCmd = collectPower(intakeCmd, Robot.INTAKE_COLLECT_POWER, Robot.INTAKE_BALL_SEEN_POWER,
+                        robot.ballPresent, heldIntake, shooting.active, sequencer.gateOpen);
                 robot.intake.setPower(intakeCmd);
                 double transmissionCmd = rtIntakeTransmission(sequencer.transmissionPower, heldIntake,
                         sequencer.gateOpen, robot.ballPresent);
+                transmissionCmd = collectPower(transmissionCmd, Robot.TRANSMISSION_COLLECT_POWER,
+                        Robot.TRANSMISSION_BALL_SEEN_POWER, robot.ballPresent, heldIntake, shooting.active,
+                        sequencer.gateOpen);
                 // Shooting: feed at the shooting power, but hold the next ball while the flywheel
                 // recovers from the last one or overshoots, so every ball leaves at the same speed.
                 transmissionCmd = Robot.shootingFeedTransmission(transmissionCmd, sequencer.gateOpen
@@ -243,6 +250,17 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
             return Math.signum(transmission) * Robot.TRANSMISSION_BALL_SEEN_POWER;
         }
         return transmission;
+    }
+
+    /**
+     * RT collecting with the gate closed and not shooting: runs at collectPower, or at ballSeenPower
+     * once the ball sensor sees a ball, in the same direction. LT eject, X shooting and an open gate
+     * are unchanged. The Collect Power Tuner OpMode uses this same rule.
+     */
+    public static double collectPower(double power, double collectPower, double ballSeenPower, boolean ballPresent,
+                                      double heldIntake, boolean shooting, boolean gateOpen) {
+        if (heldIntake >= 0 || shooting || gateOpen || power == 0) return power;
+        return Math.signum(power) * (ballPresent ? ballSeenPower : collectPower);
     }
 
     /** Hold-to-run intake: hold RT to run inward, hold LT to run outward (RT wins if both). */

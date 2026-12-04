@@ -218,6 +218,15 @@ public class Robot {
     public static final double INTAKE_BALL_HOLD_POWER = 0.15;
     /** RT intake with the gate closed: transmission power once the ball sensor sees a ball. */
     public static final double TRANSMISSION_BALL_SEEN_POWER = 0.5;
+    /**
+     * TeleOp V2 collecting (RT held, gate closed, not shooting): intake and transmission run at this
+     * instead of full power (team request 2026-12-03). Shooting, LT eject and AutoPath keep 1.0.
+     * Tune all four with the "Collect Power Tuner" OpMode (Test group), then copy its values here.
+     */
+    public static final double INTAKE_COLLECT_POWER = 0.7;
+    public static final double TRANSMISSION_COLLECT_POWER = 0.7;
+    /** Same, once the ball sensor sees a ball (transmission: TRANSMISSION_BALL_SEEN_POWER, 0.5). */
+    public static final double INTAKE_BALL_SEEN_POWER = 0.7;
 
     // =========================================
     // COLOR SENSOR

@@ -148,10 +148,10 @@ public class Robot {
     public static final double SHOOTER_RPM_TOLERANCE = 100.0;
     public static final double RPM_TRIM_STEP = 50.0;
 
-    public static final double SHOOTER_P = 180.0;
+    public static final double SHOOTER_P = 320.0;
     public static final double SHOOTER_I = 0.0;
     public static final double SHOOTER_D = 0.0;
-    public static final double SHOOTER_F = 13.83;
+    public static final double SHOOTER_F = 11.9598;
     /** F is expressed at this fixed reference voltage; the tuner and V2 use the same scale. */
     public static final double SHOOTER_F_REFERENCE_VOLTS = 13.3;
     /**

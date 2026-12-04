@@ -180,7 +180,7 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                         ? Robot.ballHoldIntake(sequencer.intakePower, sequencer.gateOpen, robot.ballPresent)
                         : sequencer.intakePower;
                 // RT collecting (gate closed, not shooting): intake and transmission at the collect
-                // powers (0.7), switching to the ball-seen powers once the ball sensor sees a ball.
+                // powers (1.0 / 0.7), switching to the ball-seen powers once the ball sensor sees a ball.
                 intakeCmd = collectPower(intakeCmd, Robot.INTAKE_COLLECT_POWER, Robot.INTAKE_BALL_SEEN_POWER,
                         robot.ballPresent, heldIntake, shooting.active, sequencer.gateOpen);
                 robot.intake.setPower(intakeCmd);
@@ -259,8 +259,8 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
      */
     public static double collectPower(double power, double collectPower, double ballSeenPower, boolean ballPresent,
                                       double heldIntake, boolean shooting, boolean gateOpen) {
-        if (heldIntake >= 0 || shooting || gateOpen || power == 0) return power;
-        return Math.signum(power) * (ballPresent ? ballSeenPower : collectPower);
+        if (heldIntake >= 0 || shooting || gateOpen) return power;
+        return Robot.collectingPower(power, collectPower, ballSeenPower, ballPresent);
     }
 
     /** Hold-to-run intake: hold RT to run inward, hold LT to run outward (RT wins if both). */

@@ -33,6 +33,12 @@ public final class BioBuzzAutoConfig {
     // ~1.0-1.05 s with this in TeleOp, inside the 1.6 s / 2.0 s feed windows. false = constant feed.
     // OFF since 2026-12-02 (team request, much heavier flywheel), same as TeleOp V2.
     public static boolean FEED_WAIT_FOR_FLYWHEEL = false;
+    /**
+     * COLLECT uses TeleOp V2's collecting powers (Robot.INTAKE_COLLECT_POWER / TRANSMISSION_COLLECT_POWER,
+     * then the BALL_SEEN powers once the ball sensor sees a ball) instead of full power (team request
+     * 2026-12-03). false = intake and transmission at full power while collecting, as before.
+     */
+    public static boolean COLLECT_AT_TELEOP_POWERS = true;
     // Same as TeleOp V2 (2026-11-29): odometry aims the turret; with 2+ tags of the aimed CELL in
     // view the Limelight centers it on the tag cluster, back to odometry 300 ms after they leave.
     // false = odometry only (the pre-2026-11-29 AutoPath behavior).

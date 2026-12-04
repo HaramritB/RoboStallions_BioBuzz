@@ -133,15 +133,27 @@ public final class MechanismIsolationRegression {
         BioBuzzAutoMechanisms.RobotHardware intakePort=new BioBuzzAutoMechanisms.RobotHardware(new TestRobot());
         intakePort.robot.initMechanismsOnly(intakeMap,false); intakeMap.expectInitClosed();
         intakePort.control(BioBuzzAutoMechanisms.Kind.COLLECT);
-        check(intakeMap.motors.get("intake").power==-Robot.INTAKE_POWER
-                        && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_INDEX_POWER,
-                "Collecting runs intake AND transmission in the shooting-feed (gamepad 1 RT) direction");
+        check(intakeMap.motors.get("intake").power==-Robot.INTAKE_COLLECT_POWER
+                        && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_COLLECT_POWER,
+                "Collecting runs intake AND transmission in the shooting-feed (gamepad 1 RT) direction, at TeleOp V2's collect powers: "
+                        +intakeMap.motors.get("intake").power+"/"+intakeMap.motors.get("transmission").power);
+        check(Robot.INTAKE_COLLECT_POWER==1.0 && Robot.TRANSMISSION_COLLECT_POWER==0.7
+                        && Robot.INTAKE_BALL_SEEN_POWER==1.0 && Robot.TRANSMISSION_BALL_SEEN_POWER==0.5,
+                "Collect powers: intake 1.0 / transmission 0.7, ball seen 1.0 / 0.5");
         check(intakeMap.motors.get("shooter").power==0 && intakeMap.motors.get("turret").power==0,"Collection cannot run shooter or turret");
         intakePort.robot.ballPresent=true;
         intakePort.control(BioBuzzAutoMechanisms.Kind.COLLECT);
-        check(intakeMap.motors.get("intake").power==-Robot.INTAKE_POWER
-                        && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_INDEX_POWER,
-                "A ball at the feeder sensor does not stop collection; the closed gate holds the stack");
+        check(intakeMap.motors.get("intake").power==-Robot.INTAKE_BALL_SEEN_POWER
+                        && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_BALL_SEEN_POWER,
+                "A ball at the feeder sensor does not stop collection (ball-seen powers); the closed gate holds the stack: "
+                        +intakeMap.motors.get("intake").power+"/"+intakeMap.motors.get("transmission").power);
+        BioBuzzAutoConfig.COLLECT_AT_TELEOP_POWERS=false;
+        try {
+            intakePort.control(BioBuzzAutoMechanisms.Kind.COLLECT);
+            check(intakeMap.motors.get("intake").power==-Robot.INTAKE_POWER
+                            && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_INDEX_POWER,
+                    "COLLECT_AT_TELEOP_POWERS=false: collecting at full power as before");
+        } finally { BioBuzzAutoConfig.COLLECT_AT_TELEOP_POWERS=true; }
         check(!intakeMap.lookups.contains("flower"),"Autonomous mechanisms never map the flower lever");
         check(intakePort.robot.gateController.command==Robot.GATE_CLOSED,"Collection uses main's calibrated gate controller");
         intakePort.robot.gateController.closedPosition=.67;
@@ -780,8 +792,10 @@ public final class MechanismIsolationRegression {
         volley.end(com.pedropathing.ivy.behaviors.EndCondition.NATURALLY);
         check(map.motors.get("intake").power==in,"Ending the volley command does not stop the always-on intake");
         mechanisms.manualIntake(true); mechanisms.update();
-        check(map.motors.get("intake").power==in && map.motors.get("transmission").power==tx,
-                "A pickup (COLLECT) runs the transmission too");
+        check(map.motors.get("intake").power==-Robot.INTAKE_BALL_SEEN_POWER
+                        && map.motors.get("transmission").power==-Robot.TRANSMISSION_BALL_SEEN_POWER,
+                "A pickup (COLLECT) runs the transmission too, at the ball-seen powers (the sensor still sees a ball): "
+                        +map.motors.get("intake").power+"/"+map.motors.get("transmission").power);
         mechanisms.manualIntake(false); mechanisms.update();
         check(map.motors.get("intake").power==in && map.motors.get("transmission").power==0,
                 "Ending the pickup turns the transmission off again; the roller stays on");

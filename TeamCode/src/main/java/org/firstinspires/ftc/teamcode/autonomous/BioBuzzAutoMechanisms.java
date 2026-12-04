@@ -817,8 +817,16 @@ public final class BioBuzzAutoMechanisms {
                 // transmission runs only while actually collecting (user request 2026-11-13).
                 boolean collecting=request==Kind.COLLECT;
                 boolean roller=collecting || (intakeAlways && request==Kind.NONE);
-                driveFeeder(now,false,roller ? INWARD_INTAKE_POWER : 0,
-                        collecting ? INWARD_TRANSMISSION_POWER : 0);
+                double intake=roller ? INWARD_INTAKE_POWER : 0;
+                double transmission=collecting ? INWARD_TRANSMISSION_POWER : 0;
+                if (collecting && BioBuzzAutoConfig.COLLECT_AT_TELEOP_POWERS) {
+                    // Same collecting powers as TeleOp V2, ball-seen powers once the sensor sees a ball.
+                    intake=Robot.collectingPower(intake,Robot.INTAKE_COLLECT_POWER,
+                            Robot.INTAKE_BALL_SEEN_POWER,robot.ballPresent);
+                    transmission=Robot.collectingPower(transmission,Robot.TRANSMISSION_COLLECT_POWER,
+                            Robot.TRANSMISSION_BALL_SEEN_POWER,robot.ballPresent);
+                }
+                driveFeeder(now,false,intake,transmission);
             }
             robot.updateLed();
         }

@@ -140,8 +140,12 @@ Each active loop first updates Pedro, then supplies its CW-converted heading/tur
 Robot.updateMechanismSensors. Robot.aimTurret(true, 0), distanceBasedShooterRpm and
 updateShooter(baseRpm) reuse TeleOp's aiming and measured RPM interpolation/PIDF.
 Collection uses Robot.updateManualFeeder with the calibrated gate closed, in the **same
-gamepad 1 RIGHT-trigger direction as the shooting feed** (intake -1, transmission -1; was -0.6 until 2026-11-23), so
-balls stack against the closed gate. Shooting is a
+gamepad 1 RIGHT-trigger direction as the shooting feed**, so balls stack against the closed gate.
+Since 2026-12-03 it uses TeleOp V2's collecting powers: intake 1.0 / transmission 0.7
+(`Robot.INTAKE_COLLECT_POWER` / `TRANSMISSION_COLLECT_POWER`), then intake 1.0 / transmission 0.5 once the
+ball sensor sees a ball (`INTAKE_BALL_SEEN_POWER` / `TRANSMISSION_BALL_SEEN_POWER`); tune them with the
+**Collect Power Tuner** OpMode. `BioBuzzAutoConfig.COLLECT_AT_TELEOP_POWERS = false` goes back to full power
+(intake -1, transmission -1). The always-on roller between pickups and shooting stay at full power. Shooting is a
 single continuous burst using the same manual feeder motor control:
 
 - Between volleys (driving, intake, pauses) the flywheel holds the calibrated RPM and the

@@ -82,9 +82,9 @@ public final class V2Regression {
         near(BioBuzzTeleOpV2.rtIntakeTransmission(in, rt, true, true), in, 0, "Gate open (X shooting): keeps feeding with a ball present");
         near(BioBuzzTeleOpV2.rtIntakeTransmission(-in, Robot.INTAKE_POWER, false, true), -in, 0, "LT (outward) is unchanged");
         near(BioBuzzTeleOpV2.rtIntakeTransmission(in, 0, false, true), in, 0, "Without RT nothing changes (e.g. X feeding)");
-        near(Robot.INTAKE_COLLECT_POWER, 0.7, 0, "Collecting intake power is 0.7");
+        near(Robot.INTAKE_COLLECT_POWER, 1.0, 0, "Collecting intake power is 1.0");
         near(Robot.TRANSMISSION_COLLECT_POWER, 0.7, 0, "Collecting transmission power is 0.7");
-        near(Robot.INTAKE_BALL_SEEN_POWER, 0.7, 0, "Ball-seen intake power is 0.7");
+        near(Robot.INTAKE_BALL_SEEN_POWER, 1.0, 0, "Ball-seen intake power is 1.0");
         near(BioBuzzTeleOpV2.collectPower(-1.0, 0.7, 0.4, false, rt, false, false), -0.7, 1e-12, "RT collecting: collect power, inward");
         near(BioBuzzTeleOpV2.collectPower(-1.0, 0.7, 0.4, true, rt, false, false), -0.4, 1e-12, "RT collecting + ball seen: ball-seen power");
         near(BioBuzzTeleOpV2.collectPower(Math.signum(in) * 0.5, 0.7, 0.8, true, rt, false, false), Math.signum(in) * 0.8, 1e-12,
@@ -95,7 +95,7 @@ public final class V2Regression {
         near(BioBuzzTeleOpV2.collectPower(-0.15, 0.7, 0.4, true, 0, false, false), -0.15, 0, "Ball hold (no RT) is unchanged");
         // Collect Power Tuner: same rule as TeleOp V2, values start from Robot.java.
         double[] code = CollectPowerTuner.codeValues();
-        check(Arrays.equals(code, new double[]{0.7, 0.7, 0.7, 0.5}), "Tuner starts from Robot.java: " + Arrays.toString(code));
+        check(Arrays.equals(code, new double[]{1.0, 0.7, 1.0, 0.5}), "Tuner starts from Robot.java: " + Arrays.toString(code));
         near(CollectPowerTuner.adjusted(0.7, 0.05, false, true), 0.75, 1e-12, "Tuner: right tap +0.05");
         near(CollectPowerTuner.adjusted(0.7, 0.01, true, false), 0.69, 1e-12, "Tuner: left tap -0.01");
         near(CollectPowerTuner.adjusted(0.98, 0.05, false, true), 1.0, 0, "Tuner: clamped at 1.0");

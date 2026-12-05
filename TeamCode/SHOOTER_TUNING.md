@@ -5,16 +5,29 @@ Current V2 TeleOp trial: **P=180, I=D=0, reference F=12.71 at 13.3 V** (P was 90
 OpModes and AutoPath keep `SHOOTER_P` / `SHOOTER_F`. **Flywheel Tuning + Burst Logger** starts from
 the same reference F, so its results go straight back into those two constants.
 
-The latest calibrated distance table is:
+The latest calibrated distance table (team, 2026-12-04, heavier flywheel, P 320 / F 11.96) is:
 
-| Camera-to-tag distance (m) | Base RPM |
-| --- | --- |
-| 1.39 | 3215 |
-| 1.52 | 3220 |
-| 1.62 | 3235 |
+| Shot distance (m) | Base RPM | Measured with |
+| --- | --- | --- |
+| 1.43 | 3025 | Limelight |
+| 1.48 | 3060 | Limelight |
+| 1.53 | 3080 | Limelight (written down as 3800; 3080 assumed, between its neighbours) |
+| 1.58 | 3100 | Limelight |
+| 1.63 | 3135 | Limelight |
+| 1.66 | 3155 | Limelight |
+| 1.70 | 3155 | odometry |
+| 1.75 | 3175 | odometry |
+| 1.80 | 3175 | odometry |
+| 1.85 | 3195 | odometry |
+| 1.90 | 3225 | odometry |
+| 1.95 | 3235 | odometry |
 
-The tuner cycles **3215 -> 3220 -> 3235 -> 3300 -> 3215**: every table speed plus 3300 as
-headroom above the farthest shot so far.
+Below 1.43 m the table clamps at 3025, beyond 1.95 m at 3235. "Odometry" rows used the odometry
+fallback distance, which is converted to the same camera-distance measure, so both kinds share one table.
+The no-distance default (`TELEOP_DEFAULT_RPM`) stays 3215.
+
+The tuner cycles every distinct table speed, then 3300 as headroom:
+**3025 -> 3060 -> 3080 -> 3100 -> 3135 -> 3155 -> 3175 -> 3195 -> 3225 -> 3235 -> 3300 -> 3025**.
 
 ## Where the logs are
 
@@ -55,14 +68,14 @@ on the same battery.
 | Input | Action |
 | --- | --- |
 | Left stick click | Flywheel on/off |
-| Y | Next test RPM (3215 / 3220 / 3235 / 3300) |
+| Y | Next test RPM (every distinct table speed, then 3300) |
 | **Right stick click** | **P preset: 90 -> 150 -> 180 -> 90** |
 | D-pad up/down | P up/down by the step size |
 | D-pad right/left | Reference F up/down by the step size |
 | B | Step size: 0.1 -> 0.01 -> 0.001 -> 0.0001 -> 10 -> 1 -> 0.1 |
 | Back | P to zero (F-only tuning) |
 | A | Start/stop the sample CSV (does not touch the flywheel) |
-| X | Gate open/closed (opening backs the transmission off 100 ms, feeding waits 250 ms) |
+| X | Gate open/closed (opening backs the transmission off at `Robot.GATE_RELIEF_POWER` 1.00 for `GATE_RELIEF_MS` 100 ms, feeding waits 250 ms) |
 | RT / LT (hold) | Load inward / eject outward |
 | RB (hold) | Feed a volley (needs flywheel ON and gate OPEN) |
 | LB (hold) | Mark a volley fed some other way (no motors) |
@@ -171,7 +184,7 @@ the OpMode restarts, and `Robot.java` is the only place gains are stored.
    in view; without tags it converts the odometry floor range with a learned tag height, so keep
    recording the camera distance.)
 6. Repeat at the three calibrated distances and your usual farther shooting spots, about every
-   **0.3-0.5 m**. Outside 1.62 m, the current table clamps at 3235 RPM until you trim it.
+   **0.3-0.5 m**. Outside 1.43-1.95 m the current table clamps at 3025 / 3235 RPM until you trim it.
 7. Add the measured points to `SHOOTER_DISTANCE_METERS` and `SHOOTER_DISTANCE_RPM` in
    `Robot.java`. Keep matching entries in ascending distance order, then rebuild/deploy.
    Exit calibration and clear RPM trim (Back or restart TeleOp), then validate between table

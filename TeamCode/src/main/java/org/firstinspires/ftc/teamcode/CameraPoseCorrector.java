@@ -33,6 +33,19 @@ public final class CameraPoseCorrector {
     public static double INITIAL_HEADING_VAR_DEG2 = 1.0;
     /** A fix that disagrees with the corrected pose by more than this is rejected as a bad frame. */
     public static double MAX_INNOVATION_DEG = 12.0;
+    /**
+     * Drift recovery (2026-12-04): a single far-off frame is still rejected, but when this many steady
+     * frames in a row are all rejected and agree with each other within RECOVER_SPREAD_DEG, the error
+     * is real (odometry drifted, e.g. after a fast spin), so the filter re-centres on it instead of
+     * rejecting every frame for the rest of the match. 2026-12-04 run log: 1,239 frames 14-19 deg off
+     * were rejected and the turret swung ~13 deg every time the vision lock dropped.
+     */
+    public static boolean RECOVER_FROM_DRIFT = true;
+    public static int RECOVER_FRAMES = 15;
+    public static double RECOVER_SPREAD_DEG = 3.0;
+    /** Uncertainty set just before re-centring, so the next fix moves the pose most of the way. */
+    public static double RECOVER_HEADING_SIGMA_DEG = 20.0;
+    public static double RECOVER_POS_SIGMA_IN = 6.0;
     /** Only use frames while the chassis and turret are slow and the frame is recent. */
     // Tightened 2026-11-28: a frame taken with the turret at 85 deg/s and ~50 ms latency was 4+ deg off.
     public static double MAX_SPEED_IN_S = 10.0;
@@ -50,7 +63,10 @@ public final class CameraPoseCorrector {
 
     private double dx, dy, dth;
     private final double[][] p = new double[3][3];
-    public int fixes, rejected;
+    public int fixes, rejected, recoveries;
+    /** Current run of consecutive rejected frames that agree with each other (drift recovery). */
+    private int streak;
+    private double streakMinDeg = Double.NaN, streakMaxDeg = Double.NaN;
     /** Last bearing compared (relative to the robot front, CCW degrees), for the camera log. */
     public double lastMeasuredDeg = Double.NaN, lastPredictedDeg = Double.NaN, lastInnovationDeg = Double.NaN;
     public String status = "no camera fix yet";
@@ -63,6 +79,8 @@ public final class CameraPoseCorrector {
     public void reset() {
         dx = dy = dth = 0;
         for (double[] row : p) java.util.Arrays.fill(row, 0);
+        streak = 0;
+        streakMinDeg = streakMaxDeg = Double.NaN;
         p[0][0] = p[1][1] = INITIAL_POS_VAR_IN2;
         p[2][2] = Math.toRadians(Math.sqrt(INITIAL_HEADING_VAR_DEG2)) * Math.toRadians(Math.sqrt(INITIAL_HEADING_VAR_DEG2));
         status = "reset";
@@ -115,11 +133,36 @@ public final class CameraPoseCorrector {
         lastMeasuredDeg = Math.toDegrees(measured);
         lastPredictedDeg = Math.toDegrees(wrap(predicted));
         lastInnovationDeg = Math.toDegrees(innovation);
-        if (Math.abs(Math.toDegrees(innovation)) > MAX_INNOVATION_DEG) {
-            rejected++;
-            status = String.format(java.util.Locale.US, "rejected frame (%.1f deg off)", Math.toDegrees(innovation));
-            return false;
+        double innovationDeg = Math.toDegrees(innovation);
+        boolean recovering = false;
+        if (Math.abs(innovationDeg) > MAX_INNOVATION_DEG) {
+            boolean agrees = streak > 0 && Math.max(streakMaxDeg, innovationDeg) - Math.min(streakMinDeg, innovationDeg)
+                    <= RECOVER_SPREAD_DEG;
+            if (agrees) {
+                streak++;
+                streakMinDeg = Math.min(streakMinDeg, innovationDeg);
+                streakMaxDeg = Math.max(streakMaxDeg, innovationDeg);
+            } else {
+                streak = 1;
+                streakMinDeg = streakMaxDeg = innovationDeg;
+            }
+            if (!RECOVER_FROM_DRIFT || streak < RECOVER_FRAMES) {
+                rejected++;
+                status = String.format(java.util.Locale.US, "rejected frame (%.1f deg off, %d/%d agree)",
+                        innovationDeg, streak, RECOVER_FRAMES);
+                return false;
+            }
+            // Many steady frames agree: the odometry really is off. Open up the uncertainty and re-centre.
+            recovering = true;
+            recoveries++;
+            double headingVar = Math.toRadians(RECOVER_HEADING_SIGMA_DEG) * Math.toRadians(RECOVER_HEADING_SIGMA_DEG);
+            double posVar = RECOVER_POS_SIGMA_IN * RECOVER_POS_SIGMA_IN;
+            for (double[] row : p) java.util.Arrays.fill(row, 0);
+            p[0][0] = p[1][1] = posVar;
+            p[2][2] = headingVar;
         }
+        streak = 0;
+        streakMinDeg = streakMaxDeg = Double.NaN;
         // Jacobian of the predicted bearing wrt (dx, dy, dHeading).
         double[] h = {ey / r2, -ex / r2, -1};
         double[] ph = new double[3];
@@ -141,7 +184,9 @@ public final class CameraPoseCorrector {
             p[i][j] = v + k[i] * k[j] * r * r;
         }
         fixes++;
-        status = String.format(java.util.Locale.US, "fix #%d (%.1f deg)", fixes, Math.toDegrees(innovation));
+        status = recovering
+                ? String.format(java.util.Locale.US, "re-centred after %d agreeing frames (%.1f deg off)", RECOVER_FRAMES, innovationDeg)
+                : String.format(java.util.Locale.US, "fix #%d (%.1f deg)", fixes, innovationDeg);
         return true;
     }
 

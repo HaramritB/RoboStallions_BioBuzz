@@ -787,8 +787,10 @@ public final class BioBuzzAutoMechanisms {
                     }
                 }
                 // Wait for the gate to physically open before pushing balls into it.
+                // ...and, with the intake always on, until the reversal off the gate has finished.
                 if (phase==Phase.GATE_OPENING
-                        && (now-gateOpenedAt)/1e9>=BioBuzzAutoConfig.GATE_OPEN_WAIT_SECONDS) {
+                        && (now-gateOpenedAt)/1e9>=Math.max(BioBuzzAutoConfig.GATE_OPEN_WAIT_SECONDS,
+                                intakeAlways ? BioBuzzAutoConfig.GATE_RELIEF_SECONDS : 0)) {
                     phase=Phase.FEEDING;
                     previousBurstBall=robot.ballPresent;
                 }

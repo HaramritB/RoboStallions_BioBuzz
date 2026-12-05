@@ -396,7 +396,8 @@ public final class RobotV2 {
             setPose(camera.x(rawXIn), camera.y(rawYIn), camera.heading(rawHeadingRad), omegaRadS, true);
             poseStatus = "PINPOINT + CAMERA";
         }
-        if (cameraLog != null) cameraLog.frame(this, clusterId, far, turretDegS, applied ? "fix" : "rejected");
+        if (cameraLog != null) cameraLog.frame(this, clusterId, far, turretDegS,
+                applied ? (camera.status.startsWith("re-centred") ? "recenter" : "fix") : "rejected");
     }
 
     /** Ids of the visible tags in the cluster HiveTargetV2 picked (the ones averaged into its tx). */

@@ -94,15 +94,16 @@ public final class FlywheelTuningRegression {
         near(t.wheel.p, 0, "Tuning starts with feedback disabled");
         near(t.wheel.f, Robot.V2_TELEOP_SHOOTER_F, "Starts from V2 TeleOp's reference F; missing voltage falls back to it");
         t.press(g -> g.left_stick_button = true);
-        near(t.wheel.velocity, 3215.0 * 28 / 60, "First target is 3215 RPM");
+        double[] speeds = FlywheelTuning.TEST_RPMS;
+        check(java.util.Arrays.equals(speeds, new double[]{3025, 3060, 3080, 3100, 3135, 3155, 3175, 3195, 3225, 3235, 3300}),
+                "Test speeds: every distinct table RPM (2026-12-04 calibration) plus 3300: " + java.util.Arrays.toString(speeds));
+        near(t.wheel.velocity, speeds[0] * 28 / 60, "First target is the lowest table RPM");
+        for (int i = 1; i < speeds.length; i++) {
+            t.press(g -> g.y = true);
+            near(t.wheel.velocity, speeds[i] * 28 / 60, "Y advances to " + speeds[i] + " RPM");
+        }
         t.press(g -> g.y = true);
-        near(t.wheel.velocity, 3220.0 * 28 / 60, "Y advances to 3220 RPM");
-        t.press(g -> g.y = true);
-        near(t.wheel.velocity, 3235.0 * 28 / 60, "Y advances to 3235 RPM");
-        t.press(g -> g.y = true);
-        near(t.wheel.velocity, 3300.0 * 28 / 60, "Y advances to 3300 RPM");
-        t.press(g -> g.y = true);
-        near(t.wheel.velocity, 3215.0 * 28 / 60, "Y wraps to 3215 RPM");
+        near(t.wheel.velocity, speeds[0] * 28 / 60, "Y wraps to the lowest table RPM");
 
         t.press(g -> g.dpad_right = true);
         near(t.wheel.f, Robot.V2_TELEOP_SHOOTER_F + 0.1, "F starts with 0.1 adjustments");
@@ -128,7 +129,7 @@ public final class FlywheelTuningRegression {
         near(t.feeder.power, 0, "RB cannot feed through a closed gate");
         t.gamepad1.x = true; t.tick(20);
         near(t.gatePosition, Robot.GATE_OPEN, "X opens the gate");
-        near(t.feeder.power, 0.30, "Opening unloads the gate briefly outward");
+        near(t.feeder.power, Robot.GATE_RELIEF_POWER, "Opening unloads the gate briefly outward (shared Robot reversal power)");
         t.gamepad1.x = false; t.tick(110);
         near(t.feeder.power, 0, "Then wait for gate travel");
         t.tick(150);
@@ -161,7 +162,7 @@ public final class FlywheelTuningRegression {
         t.set("recording", false); t.set("logWriter", null);
 
         // A full volley through the OpMode: the summary row lands in shooter_volleys.csv.
-        double target = 3215.0 * 28 / 60;
+        double target = FlywheelTuning.TEST_RPMS[0] * 28 / 60;
         t.press(g -> g.x = true); // gate open
         t.gamepad1 = new Gamepad();
         for (int i = 0; i < 30; i++) { t.wheel.velocity = target; t.tick(10); }

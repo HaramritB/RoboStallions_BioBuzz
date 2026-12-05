@@ -138,8 +138,13 @@ public class Robot {
     public static final double SHOOTER_TICKS_PER_REV = 28.0;
 
     public static final double TELEOP_DEFAULT_RPM = 3215.0;
-    private static final double[] SHOOTER_DISTANCE_METERS = {1.39, 1.52, 1.62};
-    private static final double[] SHOOTER_DISTANCE_RPM = {3215, 3220, 3235};
+    // Team calibration 2026-12-04 (heavier flywheel, P 320 / F 11.96). 1.43-1.66 m measured with the
+    // Limelight distance, 1.70-1.95 m with the odometry fallback distance (same telemetry "Shot distance").
+    // 1.53 m was written down as 3800; 3080 assumed (between 3060 at 1.48 and 3100 at 1.58).
+    private static final double[] SHOOTER_DISTANCE_METERS =
+            {1.43, 1.48, 1.53, 1.58, 1.63, 1.66, 1.70, 1.75, 1.80, 1.85, 1.90, 1.95};
+    private static final double[] SHOOTER_DISTANCE_RPM =
+            {3025, 3060, 3080, 3100, 3135, 3155, 3155, 3175, 3175, 3195, 3225, 3235};
     // Legacy color API uses the calibrated fallback; competition shots are distance-based.
     public static final double RPM_YELLOW = TELEOP_DEFAULT_RPM;
     public static final double RPM_RED = TELEOP_DEFAULT_RPM;
@@ -189,6 +194,16 @@ public class Robot {
      * them. Collecting (gate closed) stays at TRANSMISSION_INDEX_POWER. Tune until all balls fly alike.
      */
     public static double TRANSMISSION_SHOOT_POWER = 0.70; // Team-tuned 2026-11-29 (0.75 on 11-25, 0.5 before).
+    /**
+     * Brief transmission REVERSAL as the gate opens to shoot, so the packed stack comes off the gate
+     * and the servo opens freely (TeleOp V2 and AutoPath). Feeding never starts before it ends.
+     * TeleOp V2 tunes both live on gamepad 2 (D-pad up/down time, left/right power); copy them here.
+     * Flywheel Tuning's X gate uses the same two values.
+     */
+    public static final double GATE_RELIEF_MS = 100;
+    public static final double GATE_RELIEF_POWER = 1.00; // Team default 2026-12-04 (was 0.30).
+    public static final double GATE_RELIEF_MS_STEP = 25, GATE_RELIEF_MAX_MS = 600;
+    public static final double GATE_RELIEF_POWER_STEP = 0.05;
     /** Hub velocity PIDF output scale: 32767 = full power (F = 32767 / max ticks per second). */
     static final double HUB_PIDF_FULL_SCALE = 32767.0;
 

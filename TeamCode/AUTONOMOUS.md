@@ -163,7 +163,8 @@ single continuous burst using the same manual feeder motor control:
   volley cannot start within **6 s** (broken flywheel/gate), skip it and continue the route.
 - **Gate first, then feed:** command calibrated OPEN, wait **GATE_OPEN_WAIT_SECONDS = 0.25 s**
   for the servo to travel (AutoPath backs the transmission outward for the first
-  **GATE_RELIEF_SECONDS = 0.10 s** to unload the gate), then start both motors together
+  **GATE_RELIEF_SECONDS** = `Robot.GATE_RELIEF_MS` (0.10 s) at `Robot.GATE_RELIEF_POWER` (1.00) to unload the
+  gate, shared with TeleOp V2 where gamepad 2 tunes them live; feeding waits for it to end), then start both motors together
   in **gamepad 1 RIGHT-trigger** direction: intake -INTAKE_POWER and transmission
   -TRANSMISSION_INDEX_POWER. If the tag is lost while the gate is open, the turret holds
   still instead of sweeping.
@@ -181,7 +182,7 @@ single continuous burst using the same manual feeder motor control:
   abort-on-failure behavior.
 
 The shooter uses the same measured distance/RPM interpolation and tuned PIDF as TeleOp:
-**1.39 m -> 3215 RPM, 1.52 m -> 3220, 1.62 m -> 3235**. Interpolate between
+the 2026-12-04 table, **1.43 m -> 3025 RPM ... 1.58 m -> 3100 ... 1.95 m -> 3235** (12 points, see SHOOTER_TUNING.md). Interpolate between
 points and clamp beyond the measured endpoints, as in Robot.rpmForDistance. Auto uses its
 stricter 50-RPM stable-speed qualification; TeleOp's existing 100-RPM readiness tolerance is
 unchanged. Auto looks up the table with the **median of the last five fresh tag distances**,
@@ -198,8 +199,9 @@ the stationary burst. No fixed 4000 RPM/color-based shooting target replaces the
   0.70 shooting feed were already shared through `Robot`.
 - **Vision lock.** Odometry aims the turret; with two or more tags of the aimed CELL in view the Limelight
   centers it on the tag cluster's center (`HiveTargetV2.clusterCenterTx` from `Robot.clusterTagIds` /
-  `clusterTagTx`), back to odometry 300 ms after the tags leave. Off with `BioBuzzAutoConfig.VISION_LOCK =
-  false`. The camera drift correction still runs as before.
+  `clusterTagTx`), back to odometry 300 ms after the tags leave once the robot moves (held while it stands
+  still since 2026-12-04, `VISION LOCK HELD`). Off with `BioBuzzAutoConfig.VISION_LOCK = false`. The camera
+  drift correction re-centres after 15 agreeing steady frames more than 12° off (2026-12-04, see V2.md).
 - **Run log.** `autopath_*.csv` gains `rpm_slope`, `feed_wait`, `center_tx_deg` and `vision_locked`;
   `turret_state` reads `VISION LOCK` or `ODOMETRY`.
 - **Not changed:** the stable-speed check stays +/-50 RPM for 0.30 s. TeleOp's READY light is +/-25, but a

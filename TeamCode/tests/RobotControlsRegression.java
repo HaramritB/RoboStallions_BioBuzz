@@ -281,8 +281,8 @@ public final class RobotControlsRegression {
                 "Red must stay above the manufacturer's OFF boundary");
         indicatorRobot.led = null;
         indicatorRobot.updateLed();
-        for (double[] point : new double[][]{{1.39, 3215}, {1.52, 3220}, {1.62, 3235},
-                {1.455, 3217.5}, {1.57, 3227.5}, {0.5, 3215}, {3.0, 3235}}) {
+        for (double[] point : new double[][]{{1.43, 3025}, {1.53, 3080}, {1.58, 3100}, {1.66, 3155}, {1.95, 3235},
+                {1.455, 3042.5}, {1.605, 3117.5}, {1.775, 3175}, {0.5, 3025}, {3.0, 3235}}) {
             near(Robot.rpmForDistance(point[0]), point[1], "Distance calibration/interpolation/clamp");
         }
         for (double invalid : new double[]{Double.NaN, Double.POSITIVE_INFINITY,
@@ -296,7 +296,7 @@ public final class RobotControlsRegression {
         distanceRobot.gateOpen = true;
         distanceRobot.ballColor = Robot.BallColor.BLUE;
         distanceRobot.targetFresh = true;
-        distanceRobot.targetDistanceMeters = 1.62;
+        distanceRobot.targetDistanceMeters = 1.95;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
         near(distanceRobot.targetRpm, 3235, "TeleOp uses distance even with an open gate and colored ball");
         near(distanceShooter.power, 1.0,
@@ -352,18 +352,18 @@ public final class RobotControlsRegression {
         distanceRobot.targetDistanceMeters = 1.52;
         distanceRobot.rpmTrim = 50;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
-        near(distanceShooter.velocity, 3270 * Robot.SHOOTER_TICKS_PER_REV / 60,
+        near(distanceShooter.velocity, (Robot.rpmForDistance(1.52) + 50) * Robot.SHOOTER_TICKS_PER_REV / 60,
                 "Manual trim remains an offset to distance RPM");
         distanceRobot.shooterOn = false;
         distanceShooter.power = 1;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
         near(distanceShooter.power, 0, "Automatic distance targets do not turn the shooter on");
         distanceRobot.updateShooter();
-        near(distanceRobot.targetRpm, 3220,
+        near(distanceRobot.targetRpm, Robot.rpmForDistance(1.52),
                 "No-argument shooting also uses the distance table rather than old color presets");
         double[] presets = Robot.shooterCalibrationRpms();
         presets[0] = 9999;
-        near(Robot.rpmForDistance(1.39), 3215, "Changing a test preset copy cannot corrupt the shared table");
+        near(Robot.rpmForDistance(1.39), 3025, "Changing a test preset copy cannot corrupt the shared table");
         System.out.println("Passed " + checks + " gate/robot control regression checks.");
     }
 }

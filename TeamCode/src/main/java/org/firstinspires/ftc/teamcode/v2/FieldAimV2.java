@@ -113,6 +113,15 @@ public final class FieldAimV2 {
      */
     public boolean visionLock;
     public static double VISION_LOCK_HOLD_MS = 300;
+    /**
+     * 2026-12-04: once locked, keep the camera-locked aim through tag dropouts for as long as the
+     * chassis has not moved since the last frame (within VISION_LOCK_STILL_IN / _DEG), instead of
+     * snapping back to the odometry CELL after VISION_LOCK_HOLD_MS. Balls crossing the camera blink
+     * the tags out mid-volley; with drifted odometry the turret used to swing ~13 deg and back.
+     */
+    public static boolean VISION_LOCK_HOLD_WHILE_STILL = true;
+    public static double VISION_LOCK_STILL_IN = 1.0;
+    public static double VISION_LOCK_STILL_DEG = 2.0;
     /** Operator trim added to the aim goal, degrees clockwise. Applies immediately. */
     public double aimTrimDeg;
 
@@ -124,6 +133,9 @@ public final class FieldAimV2 {
     private double guessX = Double.NaN, guessY = Double.NaN;
     private double guessAimStartMs = Double.NaN;
     private double lastObservationMs = Double.NEGATIVE_INFINITY;
+    // Chassis pose at the last camera frame and now (vision-lock hold while still).
+    private double lockPoseX = Double.NaN, lockPoseY = Double.NaN, lockPoseH = Double.NaN;
+    private double poseX = Double.NaN, poseY = Double.NaN, poseH = Double.NaN;
     private double lastFrameTimestamp = Double.NaN;
     private double cameraGoalDeg = Double.NaN;
     private double cameraGoalMs = Double.NEGATIVE_INFINITY;
@@ -211,7 +223,17 @@ public final class FieldAimV2 {
 
     /** True while camera frames of the aimed CELL steer the turret (TeleOp vision lock). */
     public boolean visionLocked() {
-        return odometryOnly && visionLock && clockMs.getAsDouble() - lastObservationMs < VISION_LOCK_HOLD_MS;
+        if (!odometryOnly || !visionLock) return false;
+        if (clockMs.getAsDouble() - lastObservationMs < VISION_LOCK_HOLD_MS) return true;
+        return VISION_LOCK_HOLD_WHILE_STILL && lockHeldStill();
+    }
+
+    /** True while a lock exists and the chassis has not moved since its last camera frame. */
+    public boolean lockHeldStill() {
+        if (!Double.isFinite(lastObservationMs) || !Double.isFinite(lockPoseX) || !Double.isFinite(poseX)) return false;
+        double moved = Math.hypot(poseX - lockPoseX, poseY - lockPoseY);
+        double turned = Math.abs(Math.toDegrees(wrapRad(poseH - lockPoseH)));
+        return moved <= VISION_LOCK_STILL_IN && turned <= VISION_LOCK_STILL_DEG;
     }
 
     public boolean hasTarget() { return targetValid; }
@@ -262,6 +284,9 @@ public final class FieldAimV2 {
             return 0;
         }
         record(now, in.turretDeg, poseOk, in.xIn, in.yIn, in.headingRad);
+        poseX = poseOk ? in.xIn : Double.NaN;
+        poseY = poseOk ? in.yIn : Double.NaN;
+        poseH = poseOk ? in.headingRad : Double.NaN;
         updateChassisVelocity(now, poseOk, in);
 
         // 1) A new camera frame moves the target point (in odometry-only mode only with vision lock).
@@ -328,7 +353,8 @@ public final class FieldAimV2 {
             double bearingRate = (relY * chassisVxInS - relX * chassisVyInS) / r2;
             desiredRate = omegaDegS - Math.toDegrees(bearingRate);
             boolean freshVision = now - lastObservationMs < CAMERA_REACQUIRE_MS;
-            label = odometryOnly ? (locked ? "VISION LOCK" : "ODOMETRY")
+            label = odometryOnly ? (locked ? (now - lastObservationMs < VISION_LOCK_HOLD_MS ? "VISION LOCK" : "VISION LOCK HELD")
+                    : "ODOMETRY")
                     : targetIsGuess ? "PRE-AIM GUESS"
                     : !targetConfirmed ? "FIELD HOLD"
                     : freshVision ? "TRACK" : "FIELD TRACK (odometry)";
@@ -385,6 +411,10 @@ public final class FieldAimV2 {
         if (Math.abs(in.errorDeg) >= gains.deadbandDeg) searchDirection = in.errorDeg > 0 ? 1 : -1;
 
         boolean poseAtCapture = histPose[pair[0]] && histPose[pair[1]];
+        // The hold compares against the pose when this frame arrived (the newest pose).
+        lockPoseX = poseX;
+        lockPoseY = poseY;
+        lockPoseH = poseH;
         if (!poseAtCapture) return;
         double x = lerp(histX[pair[0]], histX[pair[1]], f);
         double y = lerp(histY[pair[0]], histY[pair[1]], f);

@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.autonomous;
 
+import org.firstinspires.ftc.teamcode.v2.FieldAimV2;
+
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import android.content.SharedPreferences;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -203,7 +205,7 @@ public final class MechanismIsolationRegression {
         robot.initMechanismsOnly(map,false);
         map.expectInitClosed();
         robot.targetFresh=true; robot.targetVisible=true; robot.targetTx=0;
-        robot.targetDistanceMeters=1.62; robot.ballPresent=true; robot.ballDistanceCm=2;
+        robot.targetDistanceMeters=1.95; robot.ballPresent=true; robot.ballDistanceCm=2;
         return new BioBuzzAutoMechanisms.RobotHardware(robot,clock);
     }
 
@@ -296,8 +298,8 @@ public final class MechanismIsolationRegression {
         MapFixture map=new MapFixture();
         long[] now={1_000_000_000L};
         BioBuzzAutoMechanisms.RobotHardware port=shootingPort(map,()->now[0]);
-        double[] distances={1.39,1.52,1.62,1.455,1.57};
-        double[] rpm={3215,3220,3235,3217.5,3227.5};
+        double[] distances={1.43,1.58,1.95,1.455,1.605};
+        double[] rpm={3025,3100,3235,3042.5,3117.5};
         for(int i=0;i<distances.length;i++) {
             port.robot.targetDistanceMeters=distances[i];
             for(int frame=0;frame<BioBuzzAutoConfig.DISTANCE_FILTER_SAMPLES;frame++) {
@@ -309,12 +311,12 @@ public final class MechanismIsolationRegression {
         }
         port.robot.targetDistanceMeters=1.39;
         now[0]+=STEP_NS; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
-        check(Math.abs(port.robot.targetRpm-3227.5)<1e-8,"One outlier distance frame cannot change the calibrated RPM");
-        port.robot.targetDistanceMeters=1.57;
+        check(Math.abs(port.robot.targetRpm-3117.5)<1e-8,"One outlier distance frame cannot change the calibrated RPM");
+        port.robot.targetDistanceMeters=1.605;
         now[0]+=STEP_NS; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         port.robot.targetFresh=false; port.robot.targetDistanceMeters=Double.NaN;
         now[0]+=500_000_000L; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
-        check(Math.abs(port.robot.targetRpm-3227.5)<1e-8,"A brief tag dropout holds the last calibrated distance RPM");
+        check(Math.abs(port.robot.targetRpm-3117.5)<1e-8,"A brief tag dropout holds the last calibrated distance RPM");
         now[0]+=(long)(BioBuzzAutoConfig.DISTANCE_HOLD_SECONDS*1e9); port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         check(port.robot.targetRpm==Robot.TELEOP_DEFAULT_RPM,"A stale distance falls back to TeleOp's no-tag table default");
         port.close();
@@ -371,7 +373,7 @@ public final class MechanismIsolationRegression {
         port.stopOutputs();
         port.robot.rpmTrim=0;
         port.robot.targetDistanceMeters=1.39;
-        map.motors.get("shooter").velocity=ticks(3215);
+        map.motors.get("shooter").velocity=ticks(Robot.rpmForDistance(1.39));
         long restarted=now[0]+STEP_NS;
         now[0]=restarted; shoot.run();
         check(!port.robot.gateOpen,"A new run/volley cannot reuse the previous readiness latch");
@@ -427,7 +429,7 @@ public final class MechanismIsolationRegression {
         now[0]+=1_000_000_000L; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         check(!port.robot.gateOpen && map.motors.get("intake").power==0 && map.motors.get("transmission").power==0,
                 "Within the aim grace period, an unaimed shooter waits for the tag");
-        port.robot.targetFresh=true; port.robot.targetDistanceMeters=1.62;
+        port.robot.targetFresh=true; port.robot.targetDistanceMeters=1.95;
         map.motors.get("shooter").velocity=ticks(3235);
         port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         qualifySpeed(port,now,()->port.control(BioBuzzAutoMechanisms.Kind.SHOOT));
@@ -695,11 +697,19 @@ public final class MechanismIsolationRegression {
             BioBuzzAutoMechanisms logged=new BioBuzzAutoMechanisms(r.port);
             check(logged.logRow().split(",",-1).length==BioBuzzAutoMechanisms.LOG_HEADER.split(",",-1).length,
                     "Run-log rows still have one value per header column (vision lock columns added)");
-            // Tags gone: back to odometry after the hold time.
+            // Tags gone with the robot standing still: the camera aim is held (no swing mid-volley).
+            double lockedGoal=r.port.preAimDeg;
             r.robot.targetFresh=false; r.robot.clusterTagId=-1; r.robot.clusterTagIds=new int[0]; r.robot.clusterTagTx=new double[0];
             for (int i=0;i<25;i++) { r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE); }
-            check(r.port.logRow().contains("ODOMETRY") && Math.abs(r.port.preAimDeg-odometryGoal)<0.5,
-                    "Tags out of view: back to the odometry goal ("+r.port.logRow()+")");
+            check(r.port.logRow().contains("VISION LOCK HELD") && Math.abs(r.port.preAimDeg-lockedGoal)<0.5,
+                    "Tags out of view, robot still: the locked goal is held ("+r.port.logRow()+")");
+            // Without the hold: back to the odometry goal after the 300 ms hold time.
+            FieldAimV2.VISION_LOCK_HOLD_WHILE_STILL=false;
+            try {
+                for (int i=0;i<3;i++) { r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE); }
+                check(r.port.logRow().contains("ODOMETRY") && Math.abs(r.port.preAimDeg-odometryGoal)<0.5,
+                        "Tags out of view (hold off): back to the odometry goal ("+r.port.logRow()+")");
+            } finally { FieldAimV2.VISION_LOCK_HOLD_WHILE_STILL=true; }
             // One tag cannot place the center: odometry keeps control.
             r.robot.targetFresh=true; r.robot.clusterTagId=45; r.robot.clusterTagIds=new int[]{45};
             r.robot.clusterTagTx=new double[]{centerTx-5};

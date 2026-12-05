@@ -145,6 +145,18 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                     v2.driveTurret(false, operator.b, manualActive ? manual : 0);
                 }
 
+                // ---------------- gamepad 2 (optional, tuning): reversal before shots
+                // D-pad up/down: reversal time -/+25 ms; D-pad left/right: reversal power -/+0.05;
+                // BACK: back to Robot.java. Live only: copy the telemetry line into Robot.java.
+                sequencer.reliefMs = adjustedReliefMs(sequencer.reliefMs,
+                        gamepad2.dpadDownWasPressed(), gamepad2.dpadUpWasPressed());
+                sequencer.reliefPower = adjustedReliefPower(sequencer.reliefPower,
+                        gamepad2.dpadLeftWasPressed(), gamepad2.dpadRightWasPressed());
+                if (gamepad2.backWasPressed()) {
+                    sequencer.reliefMs = Robot.GATE_RELIEF_MS;
+                    sequencer.reliefPower = Robot.GATE_RELIEF_POWER;
+                }
+
                 // ---------------- shooter speed
                 v2.refreshVoltage();
                 v2.runShooter(robot.shooterOn, calibration.trimRpm, calibration.baseRpmOverride());
@@ -222,6 +234,11 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                     telemetry.addData("Shoot feed speed", "%.2f (LB + D-pad left/right -/+%.2f)%s", shootFeedPower, SHOOT_FEED_STEP,
                             Robot.FEED_WAIT_FOR_FLYWHEEL ? (robot.feedShouldWait() && sequencer.gateOpen
                                     ? "; WAITING for flywheel" : "; waits for flywheel between balls") : "");
+                    telemetry.addData("Shot reversal", "%.0f ms at %.2f (gamepad 2: D-pad up/down time, left/right power, BACK resets)%s",
+                            sequencer.reliefMs, sequencer.reliefPower,
+                            sequencer.reliefMs != Robot.GATE_RELIEF_MS || sequencer.reliefPower != Robot.GATE_RELIEF_POWER
+                                    ? String.format(java.util.Locale.US, " | save: GATE_RELIEF_MS = %.0f; GATE_RELIEF_POWER = %.2f;",
+                                    sequencer.reliefMs, sequencer.reliefPower) : "");
                     telemetry.addData("Shot table log", logger.lastMessage);
                     telemetry.addData("Shot trace", "%s (%d rows)", shotTrace.fileName, shotTrace.rows);
                     v2.addTelemetry(telemetry);
@@ -307,6 +324,19 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
     static final double SHOOT_FEED_MIN = 0.05, SHOOT_FEED_MAX = 1.0;
 
     /** LB + D-pad right = faster, LB + D-pad left = slower, clamped to [0.05, 1.0]. */
+    /** Gamepad 2 D-pad up/down: reversal time +/- Robot.GATE_RELIEF_MS_STEP, 0..GATE_RELIEF_MAX_MS. */
+    static double adjustedReliefMs(double ms, boolean shorterTap, boolean longerTap) {
+        double v = ms + (longerTap ? Robot.GATE_RELIEF_MS_STEP : 0) - (shorterTap ? Robot.GATE_RELIEF_MS_STEP : 0);
+        return Math.max(0, Math.min(Robot.GATE_RELIEF_MAX_MS, Math.round(v)));
+    }
+
+    /** Gamepad 2 D-pad left/right: reversal power +/- Robot.GATE_RELIEF_POWER_STEP, 0..1. */
+    static double adjustedReliefPower(double power, boolean weakerTap, boolean strongerTap) {
+        double v = power + (strongerTap ? Robot.GATE_RELIEF_POWER_STEP : 0) - (weakerTap ? Robot.GATE_RELIEF_POWER_STEP : 0);
+        v = Math.round(v * 100) / 100.0;
+        return Math.max(0, Math.min(1, v));
+    }
+
     static double adjustedShootFeedPower(double power, boolean slowerTap, boolean fasterTap) {
         double p = power + (fasterTap ? SHOOT_FEED_STEP : 0) - (slowerTap ? SHOOT_FEED_STEP : 0);
         p = Math.round(p * 100) / 100.0; // Keep clean 0.05 steps.

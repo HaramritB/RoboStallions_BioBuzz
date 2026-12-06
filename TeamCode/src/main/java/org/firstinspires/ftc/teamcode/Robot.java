@@ -32,7 +32,7 @@ import java.util.function.DoubleSupplier;
 public class Robot {
 
     public static final String CODE_VERSION =
-            "BIOBUZZ-FLOWER-ON0.33-OFF0.68-2026-11-29";
+            "BIOBUZZ-JAMGUARD-FLOWER-ON0.41-0.57-OFF0.785-0.215-2026-12-05";
 
     public enum Alliance { RED, BLUE }
     public enum BallColor { NONE, YELLOW, RED, BLUE }
@@ -207,6 +207,38 @@ public class Robot {
     /** Hub velocity PIDF output scale: 32767 = full power (F = 32767 / max ticks per second). */
     static final double HUB_PIDF_FULL_SCALE = 32767.0;
 
+    /** Battery voltage sensors (set by initMechanismsOnly) and the last reading, for Auto's F scaling. */
+    private Iterable<com.qualcomm.robotcore.hardware.VoltageSensor> voltageSensors;
+    public double batteryVolts = Double.NaN;
+    private long lastVoltageNs = Long.MIN_VALUE;
+    static final long VOLTAGE_REFRESH_NS = 500_000_000L;
+    /** Rewrite the hub F only when it moves more than this fraction (each write is a hub command). */
+    static final double F_REWRITE_FRACTION = 0.02;
+
+    /**
+     * Auto: every 0.5 s read the lowest battery voltage and scale the hub velocity F from SHOOTER_F (given at
+     * SHOOTER_F_REFERENCE_VOLTS), as TeleOp V2 does. The software feeding controller uses the same F.
+     */
+    void useVoltageSensors(Iterable<com.qualcomm.robotcore.hardware.VoltageSensor> sensors) { voltageSensors = sensors; }
+
+    public void compensateShooterForVoltage(long nowNs) {
+        if (voltageSensors == null || shooter == null) return;
+        if (lastVoltageNs != Long.MIN_VALUE && nowNs - lastVoltageNs < VOLTAGE_REFRESH_NS) return;
+        lastVoltageNs = nowNs;
+        double lowest = Double.POSITIVE_INFINITY;
+        for (com.qualcomm.robotcore.hardware.VoltageSensor sensor : voltageSensors) {
+            double v = sensor.getVoltage();
+            if (Double.isFinite(v) && v > 0) lowest = Math.min(lowest, v);
+        }
+        if (Double.isInfinite(lowest)) return;
+        batteryVolts = lowest;
+        double f = compensatedShooterF(SHOOTER_F, lowest);
+        if (Math.abs(f - shooterHubF) > F_REWRITE_FRACTION * shooterHubF) {
+            shooter.setVelocityPIDFCoefficients(shooterHubP, SHOOTER_I, SHOOTER_D, f);
+            shooterHubF = f;
+        }
+    }
+
     public static double compensatedShooterF(double referenceF, double batteryVolts) {
         if (!Double.isFinite(batteryVolts) || batteryVolts <= 0) return referenceF;
         double volts = Math.max(9.0, Math.min(14.5, batteryVolts));
@@ -229,8 +261,6 @@ public class Robot {
     public static final double INTAKE_POWER = 1.0;
     public static final double TRANSMISSION_INDEX_POWER = 1.0; // Was 0.6; full power like the intake (2026-11-23).
     public static final double TRANSMISSION_FEED_POWER = 1.0;
-    /** TeleOp: with no intake command and the gate closed, run the intake inward at this while a ball is seen. */
-    public static final double INTAKE_BALL_HOLD_POWER = 0.15;
     /** RT intake with the gate closed: transmission power once the ball sensor sees a ball. */
     public static final double TRANSMISSION_BALL_SEEN_POWER = 0.5;
     /**
@@ -472,6 +502,7 @@ public class Robot {
 
     /** Maps only mechanisms; Pedro remains the sole drivetrain controller. */
     public void initMechanismsOnly(HardwareMap hw, boolean resetTurretEncoder) {
+        voltageSensors = hw.voltageSensor;
         configureBulkCaching(hw);
         intake = hw.get(DcMotorEx.class, "intake");
         transmission = hw.get(DcMotorEx.class, "transmission");
@@ -2109,19 +2140,8 @@ public class Robot {
                 false,
                 intakePower
         );
-        // TeleOp ball hold: no RT/LT and gate closed, but a ball at the sensor: keep the intake turning in slowly.
-        double held = ballHoldIntake(intakePower, gateOpen, ballPresent);
-        if (held != intakePower) intake.setPower(held);
-    }
-
-    /**
-     * TeleOp ball hold (2026-11-25): with no intake command (RT/LT released) and the gate closed,
-     * run the intake inward at INTAKE_BALL_HOLD_POWER while the ball sensor sees a ball. Any driver
-     * command or an open gate passes through unchanged.
-     */
-    public static double ballHoldIntake(double intakePower, boolean gateOpen, boolean ballPresent) {
-        if (intakePower != 0 || gateOpen || !ballPresent) return intakePower;
-        return -INTAKE_BALL_HOLD_POWER; // Inward is negative (same as RT).
+        // The 0.15 ball-hold intake (2026-11-25) was removed 2026-12-05 (team request): with RT/LT
+        // released the intake stays off even when the ball sensor sees a ball.
     }
 
     private void updateFeederMotors(

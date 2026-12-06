@@ -86,7 +86,7 @@ public final class ShotSequencerV2 {
             gateOpen = manualGateOpen;
             trackGate(nowMs);
             double sinceOpen = gateOpen ? nowMs - gateCommandedOpenMs : Double.POSITIVE_INFINITY;
-            intakePower = driverIntake;
+            intakePower = intakeWhileGateOpens(driverIntake, sinceOpen);
             if (gateOpen && sinceOpen < reliefMs) {
                 transmissionPower = -Math.signum(INWARD_TRANSMISSION) * reliefPower;
             } else if (driverIntake < 0) {
@@ -121,7 +121,7 @@ public final class ShotSequencerV2 {
                 transmissionPower = driverIntake < 0 ? INWARD_TRANSMISSION : 0;
                 break;
             case GATE_OPENING:
-                intakePower = driverIntake < 0 ? INWARD_INTAKE : 0;
+                intakePower = intakeWhileGateOpens(driverIntake < 0 ? INWARD_INTAKE : 0, sinceOpen);
                 transmissionPower = sinceOpen < reliefMs
                         ? -Math.signum(INWARD_TRANSMISSION) * reliefPower : 0;
                 break;
@@ -131,6 +131,20 @@ public final class ShotSequencerV2 {
                 transmissionPower = INWARD_TRANSMISSION;
         }
     }
+
+    /**
+     * Intake inward only once the reversal is over and the gate is open (2026-12-05 shot logs): before,
+     * the intake pushed at full power while the transmission reversed at 1.00 and then sat still for the
+     * gate, squeezing balls at the hand-off and stalling the intake. Outward (eject) is never held.
+     */
+    double intakeWhileGateOpens(double intake, double sinceOpenMs) {
+        if (HOLD_INTAKE_WHILE_GATE_OPENS && intake < 0 && sinceOpenMs < Math.max(GATE_OPEN_WAIT_MS, reliefMs)) {
+            return 0;
+        }
+        return intake;
+    }
+
+    public static boolean HOLD_INTAKE_WHILE_GATE_OPENS = true;
 
     private void trackGate(double nowMs) {
         if (gateOpen && !lastGateOpen) gateCommandedOpenMs = nowMs;

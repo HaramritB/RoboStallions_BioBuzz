@@ -42,8 +42,28 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
 
     protected abstract Robot.Alliance teleOpAlliance();
 
+    /**
+     * true = hold the transmission between balls until the flywheel is back within the feed threshold
+     * (more than Robot.FEED_BOOST_ENTER_RPM below target, until within FEED_BOOST_EXIT_RPM, or more than
+     * FEED_OVERSPEED_RPM above). The "Feed Wait" TeleOps return true; the normal ones keep it off.
+     */
+    protected boolean feedWaitForFlywheel() {
+        return false;
+    }
+
     @Override
     public final void runOpMode() {
+        // Set per OpMode (static flag) and put back on exit, so the two versions never leak into each other.
+        boolean previousFeedWait = Robot.FEED_WAIT_FOR_FLYWHEEL;
+        Robot.FEED_WAIT_FOR_FLYWHEEL = feedWaitForFlywheel();
+        try {
+            runTeleOp();
+        } finally {
+            Robot.FEED_WAIT_FOR_FLYWHEEL = previousFeedWait;
+        }
+    }
+
+    private void runTeleOp() {
         Gamepad operator = gamepad1;
         RobotV2 v2 = new RobotV2();
         v2.initTeleOp(hardwareMap);
@@ -63,6 +83,7 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
         boolean autoAim = true;
         double shootFeedPower = Robot.TRANSMISSION_SHOOT_POWER; // LB + D-pad left/right adjusts it.
         ShootingToggle shooting = new ShootingToggle();
+        FeedJamGuardV2 jamGuard = new FeedJamGuardV2();
         boolean flowerOn = false;
         boolean wasReady = false;
         double lastTelemetryMs = Double.NEGATIVE_INFINITY;
@@ -187,15 +208,12 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                 } else {
                     robot.gateOpen = false;
                 }
-                // Ball hold: RT/LT released, not shooting, gate closed, ball seen -> intake inward at 0.15.
-                double intakeCmd = heldIntake == 0 && !shooting.active
-                        ? Robot.ballHoldIntake(sequencer.intakePower, sequencer.gateOpen, robot.ballPresent)
-                        : sequencer.intakePower;
+                // No ball-hold intake any more (removed 2026-12-05): RT/LT released = intake off.
+                double intakeCmd = sequencer.intakePower;
                 // RT collecting (gate closed, not shooting): intake and transmission at the collect
                 // powers (1.0 / 0.7), switching to the ball-seen powers once the ball sensor sees a ball.
                 intakeCmd = collectPower(intakeCmd, Robot.INTAKE_COLLECT_POWER, Robot.INTAKE_BALL_SEEN_POWER,
                         robot.ballPresent, heldIntake, shooting.active, sequencer.gateOpen);
-                robot.intake.setPower(intakeCmd);
                 double transmissionCmd = rtIntakeTransmission(sequencer.transmissionPower, heldIntake,
                         sequencer.gateOpen, robot.ballPresent);
                 transmissionCmd = collectPower(transmissionCmd, Robot.TRANSMISSION_COLLECT_POWER,
@@ -206,8 +224,17 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                 transmissionCmd = Robot.shootingFeedTransmission(transmissionCmd, sequencer.gateOpen
                         && Math.signum(transmissionCmd) == Math.signum(ShotSequencerV2.INWARD_TRANSMISSION), shootFeedPower,
                         robot.feedShouldWait());
+                // Jam guard: a ball wedged in the flywheel -> stop the intake, back the transmission off,
+                // wait for the flywheel to recover, then keep feeding (FeedJamGuardV2).
+                jamGuard.update(now, shooting.active && sequencer.gateOpen,
+                        Math.signum(transmissionCmd) == Math.signum(ShotSequencerV2.INWARD_TRANSMISSION),
+                        robot.shooterRpm(), v2.commandedRpm());
+                intakeCmd = jamGuard.intake(intakeCmd);
+                transmissionCmd = jamGuard.transmission(transmissionCmd, now);
+                robot.intake.setPower(intakeCmd);
                 robot.transmission.setPower(transmissionCmd);
-                shotTrace.loop(v2, shooting.active, sequencer, transmissionCmd, shootFeedPower, intakeCmd);
+                shotTrace.loop(v2, shooting.active, sequencer, transmissionCmd, shootFeedPower, intakeCmd,
+                        jamGuard.jammed);
 
                 boolean readyNow = robot.shooterOn && sequencer.ready && robot.gateCalibrated();
                 if (readyNow && !wasReady) operator.rumble(200);
@@ -226,6 +253,10 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                     telemetry.addData("Shooting (X)", shooting.active
                             ? "ON: gate open, intake feeding, LED purple (X again stops)"
                             : String.format(java.util.Locale.US, "OFF (X starts it when shooter is within +/-%.0f RPM)", GATE_OPEN_RPM));
+                    if (jamGuard.jams > 0 || jamGuard.jammed) {
+                        telemetry.addData("Jam guard", "%s%d jam(s) cleared this match",
+                                jamGuard.jammed ? "JAM - feed paused, flywheel recovering; " : "", jamGuard.jams);
+                    }
                     telemetry.addData("Intake", "%s (hold RT in, hold LT out)",
                             driverIntake < 0 ? "IN" : driverIntake > 0 ? "OUT" : "OFF");
                     telemetry.addData("Calibration", calibration.enabled()

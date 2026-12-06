@@ -162,8 +162,9 @@ public class FlowerCalibration extends LinearOpMode {
         telemetry.addData("Marked (not yet saved)", "ON=%.4f OFF=%.4f", markedOn, markedOff);
         telemetry.addData("Saved endpoints", validPair(savedOn, savedOff)
                 ? String.format(java.util.Locale.US, "ON=%.4f OFF=%.4f", savedOn, savedOff) : "none");
-        telemetry.addData("TeleOp / Auto endpoints", "ON=%.4f OFF=%.4f left (FlowerLever constants)",
-                FlowerLever.DEPLOYED_POSITION, FlowerLever.RETRACTED_POSITION);
+        telemetry.addData("TeleOp / Auto endpoints", "ON left %.4f / right %.4f, OFF left %.4f / right %.4f",
+                FlowerLever.DEPLOYED_POSITION, FlowerLever.RIGHT_DEPLOYED_POSITION,
+                FlowerLever.RETRACTED_POSITION, FlowerLever.RIGHT_RETRACTED_POSITION);
         telemetry.addData("Left servo", left == null ? "MISSING: configure " + FlowerLever.LEFT_NAME
                 : "port " + left.getPortNumber() + "; " + left.getConnectionInfo());
         telemetry.addData("Right servo", right == null ? "MISSING: configure " + FlowerLever.RIGHT_NAME

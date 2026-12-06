@@ -8,10 +8,11 @@ import com.qualcomm.robotcore.hardware.Servo;
  * Shared flower-ramp positions and PWM behavior for TeleOp and Auto.
  *
  * Since 2026-11-28 the ramp is lifted by TWO servos, one on each side, that must turn in opposite
- * directions. The positions below are the LEFT servo's; the right servo always gets the mirrored
- * command {@code 1 - position}, so both turn the same angle in opposite directions about the 0.5
- * center (at 0.5 both read 0.5). Mount both servo horns with the servos at 0.5 (Flower
- * Calibration does that on START) so the two sides line up.
+ * directions. Each side has its own ON/OFF positions (team-calibrated 2026-12-05): OFF is an exact
+ * mirror (right = 1 - left), but the right side touches the ground 0.02 before its mirrored ON
+ * position, so its ON stops 0.02 short. Calibration moves ({@link #moveTo}) still use the plain
+ * mirror {@code 1 - position} about the 0.5 center. Mount both servo horns with the servos at 0.5
+ * (Flower Calibration does that on START) so the two sides line up.
  */
 public final class FlowerLever {
     /** Driver Hub configuration names (both "Servo" on a REV hub servo port). */
@@ -20,10 +21,15 @@ public final class FlowerLever {
     /** The old single-servo name, still accepted for the left servo. */
     public static final String LEGACY_NAME = "flower";
 
-    /** LEFT servo positions; the right servo gets 1 - these (team-calibrated 2026-11-29: ON left 0.33 /
-     *  right 0.67, OFF left 0.68 / right 0.32). */
-    public static final double DEPLOYED_POSITION = 0.33;
-    public static final double RETRACTED_POSITION = 0.68;
+    /** LEFT servo positions (team-calibrated 2026-12-05: ON 0.41, OFF 0.785). */
+    public static final double DEPLOYED_POSITION = 0.41;
+    public static final double RETRACTED_POSITION = 0.785;
+    /** How far before its mirrored ON position (0.59) the right side reaches the ground. */
+    public static final double RIGHT_GROUND_MARGIN = 0.02;
+    /** RIGHT servo positions: OFF 0.215 (mirror of the left), ON 0.57 = 0.59 - 0.02 so it stops at the
+     *  ground instead of pushing into it. */
+    public static final double RIGHT_DEPLOYED_POSITION = 0.57;
+    public static final double RIGHT_RETRACTED_POSITION = 0.215;
     /** Where both servos are put to mount the horns / find the endpoints. */
     public static final double CENTER_POSITION = 0.5;
 
@@ -59,7 +65,9 @@ public final class FlowerLever {
 
     public static double leftPosition(boolean deployed) { return deployed ? DEPLOYED_POSITION : RETRACTED_POSITION; }
 
-    public static double rightPosition(boolean deployed) { return mirrored(leftPosition(deployed)); }
+    public static double rightPosition(boolean deployed) {
+        return deployed ? RIGHT_DEPLOYED_POSITION : RIGHT_RETRACTED_POSITION;
+    }
 
     /** Command one servo and make sure its PWM is on. */
     public static void command(Servo servo, double position) {

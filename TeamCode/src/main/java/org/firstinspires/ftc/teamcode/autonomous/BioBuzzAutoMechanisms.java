@@ -22,7 +22,12 @@ public final class BioBuzzAutoMechanisms {
         public final int count; // Planned balls; strict shoot() verifies counts, shootFor() times a feed attempt.
         public final double timeoutSeconds;
         public final double durationSeconds; // Timed intake or shooting feed window; zero for counted shooting/path intake.
+        /** Fixed flywheel RPM for this volley, or NaN for the distance table (AutoPath volleys 2/3 since 2026-12-06). */
+        public final double rpm;
         private Action(Kind kind, int count, double timeoutSeconds, double durationSeconds) {
+            this(kind,count,timeoutSeconds,durationSeconds,Double.NaN);
+        }
+        private Action(Kind kind, int count, double timeoutSeconds, double durationSeconds, double rpm) {
             if (kind != Kind.NONE && (!Double.isFinite(timeoutSeconds) || timeoutSeconds <= 0)) {
                 throw new IllegalArgumentException("Mechanism action needs a positive finite deadline");
             }
@@ -31,13 +36,23 @@ public final class BioBuzzAutoMechanisms {
                     || (kind==Kind.COLLECT && durationSeconds>=timeoutSeconds)) {
                 throw new IllegalArgumentException("Intake duration must be finite and shorter than its timeout");
             }
+            if (!Double.isNaN(rpm) && (kind!=Kind.SHOOT || !Double.isFinite(rpm) || rpm<=0)) {
+                throw new IllegalArgumentException("A fixed RPM must be positive, for a shooting action");
+            }
             this.kind=kind; this.count=count; this.timeoutSeconds=timeoutSeconds; this.durationSeconds=durationSeconds;
+            this.rpm=rpm;
         }
         public static Action none() { return new Action(Kind.NONE,0,0,0); }
         public static Action shoot(int balls, double timeout) { return new Action(Kind.SHOOT,balls,timeout,0); }
         public static Action shootFor(int plannedBalls, double seconds, double spinupTimeout) {
             if (!Double.isFinite(seconds) || seconds<=0) throw new IllegalArgumentException("Shooting burst needs a positive finite duration");
             return new Action(Kind.SHOOT,plannedBalls,spinupTimeout,seconds);
+        }
+        /** Timed volley at a fixed flywheel RPM instead of the distance table. */
+        public static Action shootFor(int plannedBalls, double seconds, double spinupTimeout, double rpm) {
+            if (!Double.isFinite(seconds) || seconds<=0) throw new IllegalArgumentException("Shooting burst needs a positive finite duration");
+            if (!Double.isFinite(rpm) || rpm<=0) throw new IllegalArgumentException("Fixed shot RPM must be positive and finite");
+            return new Action(Kind.SHOOT,plannedBalls,spinupTimeout,seconds,rpm);
         }
         public static Action intakeDuringPath(double timeout) { return new Action(Kind.COLLECT,0,timeout,0); }
         public static Action intakeFor(double seconds, double timeout) {
@@ -87,6 +102,8 @@ public final class BioBuzzAutoMechanisms {
         default void setIntakeAlways(boolean running) { }
         /** Sweep the turret for the HIVE whenever the tag has been lost, instead of holding a bearing. */
         default void setSearchWhenTagLost(boolean search) { }
+        /** Flywheel RPM for the active volley, or NaN to use the distance table. */
+        default void setShotRpm(double rpm) { }
         void close();
     }
 
@@ -331,6 +348,7 @@ public final class BioBuzzAutoMechanisms {
                     baseline[0]=observation.shotsFired;
                     shotLimit=(long) baseline[0]+action.count;
                     previousBall[0]=observation.ballPresent;
+                    hardware.setShotRpm(action.kind==Kind.SHOOT ? action.rpm : Double.NaN);
                     request=action.kind;
                 })
                 .setDone(() -> {
@@ -387,7 +405,7 @@ public final class BioBuzzAutoMechanisms {
                 .setEnd(reason -> {
                     if (!active[0]) return; // Ivy may end children which have never started.
                     request=Kind.NONE; commandActive=false;
-                    try { hardware.stopFeed(); }
+                    try { hardware.setShotRpm(Double.NaN); hardware.stopFeed(); }
                     finally {
                         if (reason != EndCondition.NATURALLY && !closed) {
                             failure="Mechanism command interrupted: " + action.kind;
@@ -571,6 +589,9 @@ public final class BioBuzzAutoMechanisms {
                     tags==null ? "" : tags.replace('"','\''));
         }
         @Override public void setShooterIdle(boolean spinning) { idleSpin=spinning; }
+        /** Fixed RPM of the active volley (NaN: distance table). */
+        private double fixedShotRpm=Double.NaN;
+        @Override public void setShotRpm(double rpm) { fixedShotRpm=rpm; }
         @Override public void setContinuousFeed(boolean on, double rpm) {
             continuousFeed=on; continuousFeedRpm=on ? rpm : Double.NaN;
         }
@@ -702,6 +723,7 @@ public final class BioBuzzAutoMechanisms {
         @Override public void control(Kind request) {
             used=true;
             long now=clock.getAsLong();
+            if (BioBuzzAutoConfig.SHOOTER_VOLTAGE_COMPENSATION) robot.compensateShooterForVoltage(now);
             boolean shooting=request==Kind.SHOOT;
             boolean continuous=continuousFeed && !shooting && request!=Kind.CENTER_TURRET;
             continuousActive=continuous;
@@ -737,7 +759,8 @@ public final class BioBuzzAutoMechanisms {
                 if (validDistance) recordDistance(robot.targetDistanceMeters,now);
             }
             boolean latched=(phase==Phase.GATE_OPENING || phase==Phase.FEEDING) && Double.isFinite(burstBaseRpm);
-            double distanceRpm=Robot.rpmForDistance(filteredDistance(now));
+            // A volley with a fixed RPM (AutoPath volleys 2 and 3) uses it in place of the distance table.
+            double distanceRpm=Double.isFinite(fixedShotRpm) ? fixedShotRpm : Robot.rpmForDistance(filteredDistance(now));
             double baseRpm=continuous
                     ? (Double.isFinite(continuousFeedRpm) ? continuousFeedRpm
                        : Double.isFinite(lastVolleyRpm) ? lastVolleyRpm : distanceRpm)

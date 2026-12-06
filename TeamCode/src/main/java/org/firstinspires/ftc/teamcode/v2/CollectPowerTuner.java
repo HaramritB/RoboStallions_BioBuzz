@@ -47,10 +47,7 @@ public class CollectPowerTuner extends LinearOpMode {
         double intake = held, transmission;
         if (held < 0) transmission = ShotSequencerV2.INWARD_TRANSMISSION;
         else if (held > 0) transmission = -ShotSequencerV2.INWARD_TRANSMISSION;
-        else {
-            transmission = 0;
-            intake = Robot.ballHoldIntake(0, false, ballPresent); // TeleOp V2's 0.15 hold with a ball seen.
-        }
+        else transmission = 0; // Idle: everything off (no ball-hold intake since 2026-12-05).
         intake = BioBuzzTeleOpV2.collectPower(intake, values[INTAKE_COLLECT], values[INTAKE_SEEN],
                 ballPresent, held, false, false);
         transmission = BioBuzzTeleOpV2.collectPower(transmission, values[TRANSMISSION_COLLECT],
@@ -89,7 +86,7 @@ public class CollectPowerTuner extends LinearOpMode {
                 robot.transmission.setPower(out[1]);
 
                 telemetry.addData("Mode", rt ? (robot.ballPresent ? "COLLECTING - ball seen" : "COLLECTING")
-                        : lt ? "EJECTING (full power)" : robot.ballPresent ? "idle - ball hold 0.15" : "idle");
+                        : lt ? "EJECTING (full power)" : "idle");
                 telemetry.addData("Ball sensor", robot.ballDistanceSensor == null ? "MISSING"
                         : String.format("%s  %.1f cm (ball < %.1f cm)", robot.ballPresent ? "BALL" : "none",
                         robot.ballDistanceCm, Robot.BALL_PRESENT_CM));

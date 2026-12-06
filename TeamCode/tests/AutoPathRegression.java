@@ -23,16 +23,48 @@ public final class AutoPathRegression {
     public static void main(String[] args) {
         assertRegistered(AutoPath.class, "AutoPath");
         assertRegistered(AutoPathDriveOnly.class, "AutoPath (Drive Only)");
+        assertRegistered(AutoPathFeedWait.class, "AutoPath Feed Wait");
+        if (new AutoPath().feedWaitForFlywheel() || !new AutoPathFeedWait().feedWaitForFlywheel()
+                || new AutoPathDriveOnly().feedWaitForFlywheel()) {
+            throw new AssertionError("Only AutoPath Feed Wait pauses the feed for the flywheel");
+        }
+        if (org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.FEED_WAIT_FOR_FLYWHEEL) {
+            throw new AssertionError("The feed wait stays off by default");
+        }
         assertRegistered(org.firstinspires.ftc.teamcode.autonomous.BioBuzzAuto.class, "BioBuzz Pedro Auto");
         assertRegistered(BioBuzzAuto.class, "BioBuzz Auto"); // Replaced by the teammate's Pedro route.
         Path[] paths = {AutoPath.path1(), AutoPath.path2(), AutoPath.path3(), AutoPath.path4(),
-                AutoPath.path5(), AutoPath.path6(), AutoPath.path7(), AutoPath.path8()};
+                AutoPath.path5(), AutoPath.path6(), AutoPath.path7()};
         double[][] xy = {{54.6728, 423.17683 / 25.4 / 2}, {7.4387, 15.6441}, {7.346, 3.0739}, {7.2845, 15.5174},
                 {26.4473, 15.5231}, {59.3283, 124.8302}, {46.3331, 112.0792},
-                {46.4542, 139.1063}, {15.7092, 122.0158}};
+                {46.4542, 139.1063}};
         for (int i = 0; i < paths.length; i++) {
             assertPoint(paths[i].get(0), xy[i][0], xy[i][1]);
             assertPoint(paths[i].get(1), xy[i + 1][0], xy[i + 1][1]);
+        }
+        // Team route 2026-12-06: path 5's end -> straight forward into the wall (volley 2) -> back; volley 3 at
+        // the FLOWER (no path 13); path 14 parks from the FLOWER.
+        double wallY = 144.0 - 423.17683 / 25.4 / 2 + 1.0;
+        Path toWall = AutoPath.toWallPath(), fromWall = AutoPath.fromWallPath(PoseFactory.degrees().of(59.3283, 133.2, 90));
+        assertPoint(toWall.get(0), 59.3283, 124.8302);
+        assertPoint(toWall.get(1), 59.3283, wallY);
+        assertHeading(toWall.heading(.5), Math.PI / 2);
+        assertPoint(fromWall.get(0), 59.3283, 133.2);
+        assertPoint(fromWall.get(1), 59.3283, 124.8302);
+        assertHeading(fromWall.heading(.5), Math.PI / 2);
+        if (AutoPath.VOLLEY2_RPM != 3100.0 || AutoPath.VOLLEY3_RPM != 3090.0) {
+            throw new AssertionError("Volley 2 shoots at 3100 RPM and volley 3 at 3090 RPM (team 2026-12-06)");
+        }
+        Path p14 = AutoPath.path14();
+        assertPoint(p14.get(0), 47.0358, 138.5585);
+        assertPoint(p14.get(1), 9.91, 114.85);
+        assertPoint(p14.get(.5), (47.0358 + 2 * 47.1078 + 9.91) / 4, (138.5585 + 2 * 90.981 + 114.85) / 4);
+        assertHeading(p14.heading(0), Math.PI / 2);
+        assertHeading(p14.heading(1), Math.PI / 2);
+        checkVolley3Plan();
+        if (!org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.SHOOTER_VOLTAGE_COMPENSATION
+                || org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.SHOOT_READY_RPM_TOLERANCE != 65.0) {
+            throw new AssertionError("Auto: voltage-scaled F on, ready window +/-65 RPM (1.5 encoder steps)");
         }
         assertHeading(paths[0].heading(.5), Math.toRadians(270));
         assertHeading(paths[1].heading(.5), Math.atan2(3.0739 - 15.6441, 7.346 - 7.4387));
@@ -78,6 +110,40 @@ public final class AutoPathRegression {
         }
     }
 
+    private static void checkVolley3Plan() {
+        double[] full = AutoPath.volley3Plan(10);
+        if (full == null || full[0] != AutoPath.SHORT_FEED_S
+                || full[1] != org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.SHOOT_SPINUP_TIMEOUT_S) {
+            throw new AssertionError("Plenty of time: volley 3 gets the full 1.6 s feed and normal spin-up timeout");
+        }
+        double[] tight = AutoPath.volley3Plan(2.0);
+        double ready = AutoPath.VOLLEY3_MIN_SPINUP_S + AutoPath.VOLLEY3_GATE_S; // get ready + open the gate
+        if (tight == null || Math.abs(tight[0] - (2.0 - AutoPath.VOLLEY3_END_MARGIN_S - ready)) > 1e-9
+                || Math.abs(tight[0] + tight[1] + AutoPath.VOLLEY3_END_MARGIN_S - 2.0) > 1e-9) {
+            throw new AssertionError("Short on time: volley 3's feed shrinks so it still ends before the park");
+        }
+        // Run logs 2026-12-05/06: with 2.06 s / 2.68 s left, ready after 0.42 s / 0.34 s and the gate open
+        // ~0.27 s later. The timeout (until feeding starts) must cover both, or the volley is skipped.
+        for (double[] run : new double[][]{{2.06, 0.42}, {2.68, 0.34}}) {
+            double[] plan = AutoPath.volley3Plan(run[0]);
+            if (plan == null || plan[1] < run[1] + 0.27 + 0.1) {
+                throw new AssertionError("Volley 3's spin-up timeout covers getting ready plus the gate opening");
+            }
+        }
+        if (AutoPath.VOLLEY3_GATE_S < org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.GATE_OPEN_WAIT_SECONDS
+                || AutoPath.VOLLEY3_GATE_S < org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.GATE_RELIEF_SECONDS) {
+            throw new AssertionError("Volley 3's gate allowance covers the gate-open wait and the reversal");
+        }
+        double minimum = AutoPath.VOLLEY3_MIN_FEED_S + ready + AutoPath.VOLLEY3_END_MARGIN_S;
+        if (AutoPath.volley3Plan(minimum - 0.01) != null || AutoPath.volley3Plan(minimum + 0.01) == null) {
+            throw new AssertionError("Volley 3 is skipped only when even the shortest feed no longer fits");
+        }
+        if (Math.abs(AutoPath.VOLLEY3_START_BY_S - (AutoPath.PARK_LEAVE_BY_S - minimum)) > 1e-9) {
+            throw new AssertionError("The FLOWER pickup is cut when only the smallest volley 3 still fits");
+        }
+        if (AutoPath.VOLLEY2_FEED_S != AutoPath.SHORT_FEED_S) throw new AssertionError("Volley 2 feeds 1.6 s like volleys 1 and 3");
+    }
+
     private static void checkFlowerExit(boolean stalled) {
         PoseFactory poses = PoseFactory.degrees();
         Navigation navigation = new Navigation();
@@ -117,8 +183,8 @@ public final class AutoPathRegression {
             }
             int stopsBeforePause = drive.stops;
             if (AutoPath.WALL_STALL_NS != 350_000_000L || AutoPath.WALL_PAUSE_NS != 350_000_000L
-                    || AutoPath.SPEED_FRACTION != 0.90) {
-                throw new AssertionError("Wall stall and pause are 0.35 s (halved 2026-11-29); route speed is 90%");
+                    || AutoPath.SPEED_FRACTION != 1.0) {
+                throw new AssertionError("Wall stall and pause are 0.35 s (halved 2026-11-29); route speed is 100%");
             }
             tickRoute();
             if (!follower.idle() || drive.stops <= stopsBeforePause || follower.pathsStarted != 2) {
@@ -134,15 +200,40 @@ public final class AutoPathRegression {
                 assertStep(follower, step);
                 arrive(follower, navigation);
             }
-            if (!follower.idle()) throw new AssertionError("Path 5 must end at a stopped shooting spot");
-            if (AutoPath.FLOWER_STALL_NS != 1_000_000_000L || AutoPath.FLOWER_RPM != 3180 || AutoPath.PARK_LEAVE_BY_S != 27.5) {
-                throw new AssertionError("FLOWER stall 1 s; FLOWER volley at 3180 RPM; park leaves at 27.5 s");
+            if (AutoPath.FLOWER_STALL_NS != 1_000_000_000L || AutoPath.PARK_LEAVE_BY_S != 26.7) {
+                throw new AssertionError("FLOWER stall 1 s; park (path 14) leaves by 26.7 s");
             }
-            now[0] += 3_999_000_000L;
+            // Volley 2 at the wall (team route 2026-12-06): straight forward from path 5's end at pickup speed.
             tickRoute();
-            if (follower.pathsStarted != 5) throw new AssertionError("Path 6 must wait four full seconds");
+            double pickup = org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.PICKUP_SPEED_FRACTION;
+            if (follower.pathsStarted != 6 || follower.idle() || Constants.foresightConfig.maxPathSpeed.get() != pickup) {
+                throw new AssertionError("After path 5 the robot drives into the wall at pickup speed");
+            }
+            assertPoint(follower.currentPath().get(0), 59.3283, 124.8302);
+            assertPoint(follower.currentPath().get(1), 59.3283, 144.0 - 423.17683 / 25.4 / 2 + 1.0);
+            // The wall stops it short of the target: it ends by stalling.
+            navigation.setPose(poses.of(59.3283, 133.2, 90));
+            follower.atEnd = false;
+            tickRoute();
+            now[0] += AutoPath.WALL_STALL_NS - 1_000_000L;
+            tickRoute();
+            if (follower.idle()) throw new AssertionError("Keep pressing into the wall until its stall window ends");
             now[0] += 1_000_000L;
             tickRoute();
+            if (!follower.idle() || follower.pathsStarted != 6) throw new AssertionError("Stopped at the wall for volley 2");
+            if (AutoPath.SECOND_SHOT_PAUSE_NS != 2_600_000_000L) throw new AssertionError("Drive-only volley 2 stand-in is 2.6 s");
+            now[0] += 2_599_000_000L;
+            tickRoute();
+            if (follower.pathsStarted != 6) throw new AssertionError("Drive-only waits 2.6 s at the wall for volley 2");
+            now[0] += 1_000_000L;
+            tickRoute();
+            // Back from the wall to the end of path 5 at route speed, then path 6.
+            if (follower.pathsStarted != 7 || Constants.foresightConfig.maxPathSpeed.get() != AutoPath.SPEED_FRACTION) {
+                throw new AssertionError("After volley 2 the robot drives back from the wall at route speed");
+            }
+            assertPoint(follower.currentPath().get(0), 59.3283, 133.2);
+            assertPoint(follower.currentPath().get(1), 59.3283, 124.8302);
+            arrive(follower, navigation);
             assertStep(follower, 6);
             arrive(follower, navigation);
             assertStep(follower, 7);
@@ -170,7 +261,7 @@ public final class AutoPathRegression {
             tickRoute();
             // FLOWER shuffle: one short pickup-speed follow from where path 7 stopped.
             double pickupSpeed = org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.PICKUP_SPEED_FRACTION;
-            if (follower.pathsStarted != 8 || follower.idle() || Constants.foresightConfig.maxPathSpeed.get() != pickupSpeed) {
+            if (follower.pathsStarted != 10 || follower.idle() || Constants.foresightConfig.maxPathSpeed.get() != pickupSpeed) {
                 throw new AssertionError("The FLOWER shuffle starts at pickup speed right after path 7");
             }
             Path shuffle = follower.currentPath();
@@ -205,16 +296,24 @@ public final class AutoPathRegression {
             // Pressed into the FLOWER: no movement, so the shuffle ends after its stall window.
             now[0] += AutoPath.FLOWER_SHUFFLE_STALL_NS - 1_000_000L;
             tickRoute();
-            if (follower.pathsStarted != 8 || follower.idle()) throw new AssertionError("Keep shuffling until the stall window ends");
+            if (follower.pathsStarted != 10 || follower.idle()) throw new AssertionError("Keep shuffling until the stall window ends");
             now[0] += 1_000_000L;
             tickRoute();
-            assertStep(follower, 8);
+            // Volley 3 stand-in right at the FLOWER (no path 13 since 2026-12-06), then path 14 parks.
+            if (!follower.idle() || follower.pathsStarted != 10) throw new AssertionError("Drive-only stops at the FLOWER for the volley 3 stand-in");
+            now[0] += 1_999_000_000L;
+            tickRoute();
+            if (follower.pathsStarted != 10) throw new AssertionError("Drive-only waits 2 s at the FLOWER");
+            now[0] += 1_000_000L;
+            tickRoute();
+            tickRoute();
+            if (follower.pathsStarted != 11) throw new AssertionError("Then path 14 parks from the FLOWER");
             assertPoint(follower.currentPath().get(0), atFlower.x(), atFlower.y());
-            assertPoint(follower.currentPath().get(1), 15.7092, 122.0158);
-            assertHeading(follower.currentPath().heading(.5), Math.PI / 2);
+            assertPoint(follower.currentPath().get(1), 9.91, 114.85);
+            assertHeading(follower.currentPath().heading(1), Math.PI / 2);
             arrive(follower, navigation);
             if (!follower.idle() || !Scheduler.isScheduled(route)) {
-                throw new AssertionError("Drive-only parks with path 8 from the FLOWER, then holds still");
+                throw new AssertionError("Drive-only parks with path 14, then holds still");
             }
         } finally {
             Scheduler.cancel(route);
@@ -242,7 +341,7 @@ public final class AutoPathRegression {
         // Only path 2 (into the wall balls) and path 7 (FLOWER intake) run slower than the route speed.
         double expected = step == 2 || step == 7
                 ? org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.PICKUP_SPEED_FRACTION : AutoPath.SPEED_FRACTION;
-        int started = step >= 8 ? step + 1 : step; // The FLOWER shuffle is one extra follow before path 8.
+        int started = step >= 6 ? step + 2 : step; // Into the wall and back (volley 2) are two follows before path 6.
         if (follower.pathsStarted != started || Constants.foresightConfig.maxPathSpeed.get() != expected) {
             throw new AssertionError("Expected path " + step + " at " + expected + " speed, saw path "
                     + follower.pathsStarted + " at " + Constants.foresightConfig.maxPathSpeed.get());

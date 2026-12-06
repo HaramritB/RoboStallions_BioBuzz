@@ -91,7 +91,40 @@ public final class RobotControlsRegression {
                 });
     }
 
+    /** Auto's battery-scaled F (2026-12-05): same rule as TeleOp V2, written to the hub only on real changes. */
+    static void shooterVoltageCompensation() {
+        double[] f = {Double.NaN}; int[] writes = {0}; double[] volts = {12.0};
+        DcMotorEx shooter = (DcMotorEx) Proxy.newProxyInstance(DcMotorEx.class.getClassLoader(),
+                new Class<?>[]{DcMotorEx.class}, (proxy, method, a) -> {
+                    if (method.getName().equals("setVelocityPIDFCoefficients")) { f[0] = (double) a[3]; writes[0]++; return null; }
+                    throw new AssertionError("Unexpected shooter call: " + method.getName());
+                });
+        com.qualcomm.robotcore.hardware.VoltageSensor sensor = (com.qualcomm.robotcore.hardware.VoltageSensor)
+                Proxy.newProxyInstance(DcMotorEx.class.getClassLoader(),
+                new Class<?>[]{com.qualcomm.robotcore.hardware.VoltageSensor.class}, (proxy, method, a) -> {
+                    if (method.getName().equals("getVoltage")) return volts[0];
+                    throw new AssertionError("Unexpected voltage sensor call: " + method.getName());
+                });
+        Robot r = new Robot();
+        r.shooter = shooter;
+        r.compensateShooterForVoltage(0);
+        check(writes[0] == 0, "No voltage sensors: F is left alone");
+        r.useVoltageSensors(java.util.Collections.singletonList(sensor));
+        r.compensateShooterForVoltage(0);
+        near(f[0], Robot.compensatedShooterF(Robot.SHOOTER_F, 12.0), "12 V: hub F scaled up from the 13.3 V reference");
+        check(f[0] > Robot.SHOOTER_F && r.shooterHubF == f[0], "Lower battery = larger F (software hold uses it too)");
+        volts[0] = 10.0;
+        r.compensateShooterForVoltage(100_000_000L);
+        check(writes[0] == 1, "Voltage is re-read only every 0.5 s");
+        r.compensateShooterForVoltage(600_000_000L);
+        near(f[0], Robot.compensatedShooterF(Robot.SHOOTER_F, 10.0), "Sag to 10 V: F follows");
+        volts[0] = 10.05;
+        r.compensateShooterForVoltage(1_200_000_000L);
+        check(writes[0] == 2, "A tiny voltage change does not rewrite the hub F");
+    }
+
     public static void main(String[] args) {
+        shooterVoltageCompensation();
         Gate gate = new Gate();
         Settings defaults = new Settings();
         Robot.GateController builtIn = new Robot.GateController(gate.servo, defaults.prefs);
@@ -219,17 +252,11 @@ public final class RobotControlsRegression {
         near(transmission.power, -Robot.TRANSMISSION_SHOOT_POWER, "With the gate open, RT keeps feeding (at the shooting power) even with a ball present");
         robot.updateManualFeeder(true, 0); // close again
 
-        // Ball hold: RT/LT released, gate closed, ball seen -> intake inward at 0.15 (transmission unchanged).
-        near(Robot.INTAKE_BALL_HOLD_POWER, 0.15, "Ball-hold intake power is 0.15");
-        near(Robot.ballHoldIntake(0, false, true), -0.15, "Idle with a ball: intake keeps turning in at 0.15");
-        near(Robot.ballHoldIntake(0, false, false), 0, "Idle with no ball: intake stays off");
-        near(Robot.ballHoldIntake(0, true, true), 0, "Gate open: no ball hold");
-        near(Robot.ballHoldIntake(-1, false, true), -1, "RT held: full intake as before");
-        near(Robot.ballHoldIntake(1, false, true), 1, "LT held: outward as before");
-        check(!robot.gateOpen, "Gate closed for the ball-hold check");
+        // Ball hold removed (2026-12-05): RT/LT released, gate closed, ball seen -> intake OFF.
+        check(!robot.gateOpen, "Gate closed for the no-ball-hold check");
         robot.ballPresent = true;
         robot.updateManualFeeder(false, 0);
-        near(intake.power, -0.15, "Original TeleOp: idle with a ball holds the intake at 0.15 inward");
+        near(intake.power, 0, "Original TeleOp: idle with a ball leaves the intake off (no 0.15 hold)");
         near(transmission.power, 0, "...and the transmission stays off");
         robot.ballPresent = false;
         robot.updateManualFeeder(false, 0);

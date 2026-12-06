@@ -27,9 +27,17 @@ public final class BioBuzzAutoConfig {
     public static final double SHOOT_SPINUP_TIMEOUT_S = 6.0;
     // Continuous feed window AFTER the gate has finished opening; tune from robot trials.
     public static final double SHOOT_BURST_SECONDS = 2.0;
-    // Stays +/-50 (TeleOp V2's READY light is +/-25): Auto needs 0.30 s in a row inside the band, and
-    // a settled flywheel reads within +/-25 only ~22% of loops (2026-11-29 TeleOp shot logs, 42.9 RPM steps).
-    public static final double SHOOT_READY_RPM_TOLERANCE = 50.0;
+    // Auto needs 0.30 s in a row inside the band. The encoder reads in 42.9 RPM steps, so with +/-50 a
+    // flywheel ~20 RPM low flickered between "in" (3043 of 3056) and "out" (3000) and never qualified:
+    // volley 2 of the 2026-12-05 run waited for the 3.5 s force-feed with the flywheel at speed.
+    // +/-65 (1.5 reading steps) since 2026-12-05.
+    public static final double SHOOT_READY_RPM_TOLERANCE = 65.0;
+    /**
+     * Scale the hub velocity F with battery voltage in Auto, like TeleOp V2 (Robot.SHOOTER_F is given at
+     * Robot.SHOOTER_F_REFERENCE_VOLTS). Without it the flywheel held ~50 RPM under target on a sagging
+     * battery (2026-12-05 run log: 3000 of 3056). false = fixed F as before.
+     */
+    public static final boolean SHOOTER_VOLTAGE_COMPENSATION = true;
     // Same as TeleOp V2 (2026-11-29): the transmission holds the next ball while the flywheel is
     // recovering (BOOST) or more than Robot.FEED_OVERSPEED_RPM over target. A 3-ball burst took
     // ~1.0-1.05 s with this in TeleOp, inside the 1.6 s / 2.0 s feed windows. false = constant feed.

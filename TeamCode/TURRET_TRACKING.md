@@ -12,7 +12,7 @@ there and no stall/snag recovery. Angles stay unwrapped across the 540 degree tr
 
 ## Run on the robot
 
-1. Deploy the debug APK. Check `Robot code` reads `BIOBUZZ-FLOWER-ON0.33-OFF0.68-2026-11-29`.
+1. Deploy the debug APK. Check `Robot code` reads `BIOBUZZ-JAMGUARD-FLOWER-ON0.41-0.57-OFF0.785-0.215-2026-12-05`.
 2. Select **BioBuzz Blue TeleOp** or **BioBuzz Red TeleOp** for the correct alliance.
    During INIT, point the shooter physically forward
    and press **gamepad 2 Back** to establish the same zero used to measure the limits.

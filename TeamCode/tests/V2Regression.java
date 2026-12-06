@@ -37,6 +37,8 @@ public final class V2Regression {
         quietAim();
         onePersonControls();
         flowerCommands();
+        feedJamGuard();
+        feedWaitTeleOps();
         distanceFilter();
         sequencer();
         voltageCompensation();
@@ -92,7 +94,7 @@ public final class V2Regression {
         near(BioBuzzTeleOpV2.collectPower(-1.0, 0.7, 0.4, true, rt, true, true), -1.0, 0, "X shooting keeps full intake power");
         near(BioBuzzTeleOpV2.collectPower(-1.0, 0.7, 0.4, false, rt, false, true), -1.0, 0, "Gate open keeps full power");
         near(BioBuzzTeleOpV2.collectPower(1.0, 0.7, 0.4, true, Robot.INTAKE_POWER, false, false), 1.0, 0, "LT eject stays at full power");
-        near(BioBuzzTeleOpV2.collectPower(-0.15, 0.7, 0.4, true, 0, false, false), -0.15, 0, "Ball hold (no RT) is unchanged");
+        near(BioBuzzTeleOpV2.collectPower(0, 0.7, 0.4, true, 0, false, false), 0, 0, "No RT with a ball seen: intake stays off");
         // Collect Power Tuner: same rule as TeleOp V2, values start from Robot.java.
         double[] code = CollectPowerTuner.codeValues();
         check(Arrays.equals(code, new double[]{1.0, 0.7, 1.0, 0.5}), "Tuner starts from Robot.java: " + Arrays.toString(code));
@@ -111,7 +113,7 @@ public final class V2Regression {
         near(eject[0], Robot.INTAKE_POWER, 0, "Tuner LT: intake ejects at full power");
         near(eject[1], -in, 0, "Tuner LT: transmission ejects at full power");
         double[] idle = CollectPowerTuner.powers(tuned, false, false, true);
-        near(idle[0], -Robot.INTAKE_BALL_HOLD_POWER, 1e-12, "Tuner idle + ball: 0.15 hold like TeleOp V2");
+        near(idle[0], 0, 0, "Tuner idle + ball: intake off (no ball hold since 2026-12-05)");
         near(idle[1], 0, 0, "Tuner idle: transmission off");
         double[] off = CollectPowerTuner.powers(tuned, false, false, false);
         near(off[0], 0, 0, "Tuner idle, no ball: intake off");
@@ -170,11 +172,11 @@ public final class V2Regression {
                 });
         FlowerLever flower = new FlowerLever(servo);
         flower.setDeployed(false);
-        near(position[0], 0.68, 0, "Flower OFF commands 0.68");
+        near(position[0], 0.785, 0, "Flower OFF commands 0.785");
         flower.setDeployed(true);
-        near(position[0], 0.33, 0, "Flower ON commands 0.33");
+        near(position[0], 0.41, 0, "Flower ON commands 0.41");
         flower.stop();
-        near(position[0], 0.68, 0, "Auto cleanup retracts flower to 0.68");
+        near(position[0], 0.785, 0, "Auto cleanup retracts flower to 0.785");
 
         // Two ramp servos (2026-11-28): the right one turns the opposite way (1 - left).
         double[] rightPos = {Double.NaN};
@@ -185,16 +187,66 @@ public final class V2Regression {
                 });
         FlowerLever pair = new FlowerLever(servo, rightServo);
         pair.setDeployed(false);
-        near(position[0], 0.68, 0, "Left flower servo OFF 0.68");
-        near(rightPos[0], 0.32, 1e-9, "Right flower servo OFF is mirrored (0.32)");
+        near(position[0], 0.785, 0, "Left flower servo OFF 0.785");
+        near(rightPos[0], 0.215, 1e-9, "Right flower servo OFF is mirrored (0.215)");
         pair.setDeployed(true);
-        near(position[0], 0.33, 0, "Left flower servo ON 0.33");
-        near(rightPos[0], 0.67, 1e-9, "Right flower servo ON is mirrored (0.67)");
+        near(position[0], 0.41, 0, "Left flower servo ON 0.41");
+        near(rightPos[0], 0.57, 1e-9, "Right flower servo ON stops 0.02 before the ground (0.57, not 0.59)");
+        near(FlowerLever.mirrored(0.41) - FlowerLever.RIGHT_GROUND_MARGIN, 0.57, 1e-9, "Right ON = mirrored left ON - ground margin");
         pair.moveTo(FlowerLever.CENTER_POSITION);
         near(position[0] + rightPos[0], 1.0, 1e-9, "Both servos at the 0.5 center together");
         pair.moveTo(0.3);
         near(rightPos[0], 0.7, 1e-9, "Any left command is mirrored on the right (opposite direction)");
         check(pair.hasLeft() && pair.hasRight(), "Both flower servos are driven");
+    }
+
+    static void feedWaitTeleOps() {
+        check(!new BioBuzzBlueTeleOpV2().feedWaitForFlywheel() && !new BioBuzzRedTeleOpV2().feedWaitForFlywheel(),
+                "Normal TeleOp V2 (blue/red): no feed wait");
+        check(new BioBuzzBlueTeleOpV2FeedWait().feedWaitForFlywheel() && new BioBuzzRedTeleOpV2FeedWait().feedWaitForFlywheel(),
+                "TeleOp V2 Feed Wait (blue/red): transmission waits for the flywheel");
+        check(new BioBuzzBlueTeleOpV2FeedWait().teleOpAlliance() == Robot.Alliance.BLUE
+                && new BioBuzzRedTeleOpV2FeedWait().teleOpAlliance() == Robot.Alliance.RED, "Feed Wait TeleOps keep their alliance");
+        for (Class<?> c : new Class<?>[]{BioBuzzBlueTeleOpV2FeedWait.class, BioBuzzRedTeleOpV2FeedWait.class}) {
+            com.qualcomm.robotcore.eventloop.opmode.TeleOp t = c.getAnnotation(com.qualcomm.robotcore.eventloop.opmode.TeleOp.class);
+            check(t != null && t.name().endsWith("TeleOp V2 Feed Wait") && t.group().equals("Competition"),
+                    "Feed Wait TeleOp is listed in Competition: " + c.getSimpleName());
+        }
+        check(!Robot.FEED_WAIT_FOR_FLYWHEEL, "The feed wait stays off by default");
+        boolean was = Robot.FEED_WAIT_FOR_FLYWHEEL;
+        Robot.FEED_WAIT_FOR_FLYWHEEL = true;
+        double in = ShotSequencerV2.INWARD_TRANSMISSION;
+        near(Robot.shootingFeedTransmission(in, true, 0.7, true), 0, 0, "Feed wait: transmission holds while the flywheel recovers");
+        near(Robot.shootingFeedTransmission(in, true, 0.7, false), Math.signum(in) * 0.7, 1e-12, "Feed wait: feeds once back at speed");
+        Robot.FEED_WAIT_FOR_FLYWHEEL = was;
+        near(Robot.shootingFeedTransmission(in, true, 0.7, true), Math.signum(in) * 0.7, 1e-12, "No feed wait: always feeds");
+    }
+
+    static void feedJamGuard() {
+        FeedJamGuardV2 g = new FeedJamGuardV2();
+        double target = 3100, in = ShotSequencerV2.INWARD_TRANSMISSION, out = -Math.signum(in) * FeedJamGuardV2.BACKOFF_POWER;
+        g.update(0, true, true, 2650, target); // A normal ball dip (~15%).
+        check(!g.jammed && g.transmission(in * 0.7, 0) == in * 0.7 && g.intake(-1) == -1, "Normal ball dip: feeding continues");
+        g.update(20, true, true, 2100, target); // Below 70%: wedged ball (2026-12-05 logs).
+        check(g.jammed && g.jams == 1, "Flywheel below 70% of target while feeding = jam");
+        near(g.intake(-1), 0, 0, "Jam: intake stops");
+        near(g.transmission(in * 0.7, 20), out, 1e-12, "Jam: transmission backs off outward");
+        g.update(120, true, false, 3000, target);
+        check(g.jammed, "The back-off always runs its full time");
+        g.update(180, true, false, 2500, target);
+        check(g.jammed && g.transmission(in * 0.7, 180) == 0, "After the back-off the feed holds while the flywheel recovers");
+        g.update(260, true, false, 2900, target);
+        check(!g.jammed && g.transmission(in * 0.7, 260) == in * 0.7, "Back above 92% of target: feeding resumes");
+        g.update(300, true, false, 1000, target);
+        check(!g.jammed, "Low RPM without feeding (gate opening / reversal) is not a jam");
+        g.update(320, true, true, 1000, target);
+        g.update(330, false, true, 1000, target);
+        check(!g.jammed && g.jams == 2, "Stopping the shot clears the jam");
+        FeedJamGuardV2.ENABLED = false;
+        g = new FeedJamGuardV2();
+        g.update(0, true, true, 100, target);
+        check(!g.jammed, "Guard off: never pauses");
+        FeedJamGuardV2.ENABLED = true;
     }
 
     // ================================================================ HIVE cell choice
@@ -556,6 +608,27 @@ public final class V2Regression {
         check(s.transmissionPower > 0, "...for the whole tuned time");
         s.update(360, false, false, false, false, false, true, true, -1);
         near(s.transmissionPower, ShotSequencerV2.INWARD_TRANSMISSION, 0, "...then feeds inward");
+        near(s.intakePower, -1, 0, "...with the intake inward again once the reversal is over");
+
+        // Intake waits for the reversal and the gate (2026-12-05 logs: it squeezed balls and stalled).
+        s = new ShotSequencerV2();
+        s.update(0, false, false, false, false, false, true, true, -1);
+        near(s.intakePower, 0, 0, "X shooting: intake holds during the reversal");
+        s.update(200, false, false, false, false, false, true, true, -1);
+        near(s.intakePower, 0, 0, "X shooting: intake holds until the gate is open (250 ms)");
+        s.update(260, false, false, false, false, false, true, true, -1);
+        near(s.intakePower, -1, 0, "X shooting: intake feeds once the gate is open");
+        s = new ShotSequencerV2();
+        s.update(0, false, false, false, false, false, true, true, Robot.INTAKE_POWER);
+        near(s.intakePower, Robot.INTAKE_POWER, 0, "Ejecting (outward) is never held");
+        s = new ShotSequencerV2();
+        s.update(0, true, true, false, true, false, true, false, -1);
+        near(s.intakePower, 0, 0, "Hold-to-shoot: intake holds while the gate opens");
+        ShotSequencerV2.HOLD_INTAKE_WHILE_GATE_OPENS = false;
+        s = new ShotSequencerV2();
+        s.update(0, false, false, false, false, false, true, true, -1);
+        near(s.intakePower, -1, 0, "Flag off: old behaviour (intake inward during the reversal)");
+        ShotSequencerV2.HOLD_INTAKE_WHILE_GATE_OPENS = true;
         near(BioBuzzTeleOpV2.adjustedReliefMs(100, false, true), 125, 0, "Gamepad 2 D-pad up: +25 ms");
         near(BioBuzzTeleOpV2.adjustedReliefMs(100, true, false), 75, 0, "Gamepad 2 D-pad down: -25 ms");
         near(BioBuzzTeleOpV2.adjustedReliefMs(10, true, false), 0, 0, "Reversal time never goes below 0");

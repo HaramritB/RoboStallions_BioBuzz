@@ -36,6 +36,8 @@ public final class AutoPathMechanismRegression {
         boolean ball=true, valid=true, failClose, feedReady=true, ready, intakeAlways;
         int shots, controls, shootControls, closes, fullStops;
         BioBuzzAutoMechanisms.Kind output=BioBuzzAutoMechanisms.Kind.NONE;
+        double shotRpm=Double.NaN; // Fixed RPM of the active volley (NaN: distance table).
+        @Override public void setShotRpm(double rpm) { shotRpm=rpm; }
         @Override public BioBuzzAutoMechanisms.Observation observe() {
             return new BioBuzzAutoMechanisms.Observation(ball,shots,0,valid);
         }
@@ -105,7 +107,7 @@ public final class AutoPathMechanismRegression {
                 hardware.ball=false; hardware.shots++; tick();
             }
             check(hardware.output==BioBuzzAutoMechanisms.Kind.SHOOT,"Sensor count alone must not prematurely end timed continuous feeding");
-            advance(BioBuzzAutoConfig.SHOOT_BURST_SECONDS);
+            advance(AutoPath.SHORT_FEED_S); // Every AutoPath volley feeds 1.6 s (volley 2 too since 2026-12-06).
             check(hardware.output==BioBuzzAutoMechanisms.Kind.NONE,"End the feed window before another actuator write");
             advance(.21); drain();
         }
@@ -134,11 +136,14 @@ public final class AutoPathMechanismRegression {
                 check(follower.pathsStarted==path && hardware.intakeOn(),
                         "The intake keeps running during transit on path "+path);
                 checkSpeed(SPEED,"Path "+path+" runs at route speed");
-                if (path<5) { arrive(); drain(); }
+                arrive(); drain();
             }
+            // Team route 2026-12-06: after path 5, straight forward into the wall for volley 2.
+            check(follower.pathsStarted==6 && !follower.idle(),"After path 5 the robot drives into the wall for volley 2");
+            checkSpeed(BioBuzzAutoConfig.PICKUP_SPEED_FRACTION,"The drive into the wall runs at pickup speed");
             check(!hardware.continuous,"No continuous feeding before volley 2");
             check(!lever.commands.contains(FlowerLever.DEPLOYED_POSITION) && lever.position==FlowerLever.RETRACTED_POSITION,
-                    "The flower stays OFF for the preloads, the wall pickup and the drive to the 2nd shooting spot");
+                    "The flower stays OFF for the preloads, the wall pickup and the drive to the volley 2 wall");
         }
         void close(boolean interrupted) {
             try { AutoPath.stopAll(follower,mechanisms,route,flower); }
@@ -180,28 +185,32 @@ public final class AutoPathMechanismRegression {
             f.toSecondShotApproach();
             f.arrive(); f.drain();
             check(f.lever.position==FlowerLever.RETRACTED_POSITION && !f.lever.commands.contains(FlowerLever.DEPLOYED_POSITION),
-                    "The flower stays OFF on arrival at the 2nd shooting spot");
+                    "The flower stays OFF on arrival at the volley 2 wall");
             f.tick();
             check(f.hardware.output==BioBuzzAutoMechanisms.Kind.SHOOT && f.lever.position==FlowerLever.RETRACTED_POSITION,
                     "The flower stays OFF while volley 2 is shooting");
-            check(f.hardware.continuous && Double.isNaN(f.hardware.continuousRpm),
-                    "Volley 2 arms continuous feeding at its own RPM, so the gate never closes after it");
-            f.volley(); // Feed window ends 2.21 s after arrival here.
-            check(f.follower.pathsStarted==5 && f.follower.idle(),"Volley 2 stays still after an early finish");
-            check(f.hardware.feeding(),"After volley 2's window the gate stays open and both feed motors keep running");
-            f.advance(AutoPath.VOLLEY2_MIN_STOP_NS/1e9-2.21-.002);
-            check(f.follower.pathsStarted==5,"Volley 2 stops at least four seconds");
-            f.advance(.003); f.drain();
-            check(f.follower.pathsStarted==6,"Path 6 begins once volley 2's four-second stop ends");
-            check(f.hardware.feeding() && Double.isNaN(f.hardware.continuousRpm),
-                    "Path 6 keeps shooting at volley 2's RPM (no drop yet)");
+            check(f.follower.pathsStarted==6 && f.follower.idle(),"Volley 2 shoots stopped at the wall");
+            check(f.hardware.shotRpm==3100.0,"Volley 2 shoots at a fixed 3100 RPM (team 2026-12-06)");
+            check(!f.hardware.continuous,"Volley 2 no longer arms continuous feeding (team route 2026-12-05)");
+            f.volley(); // Feed window ends 1.81 s after arrival here.
+            check(f.follower.pathsStarted==6 && f.follower.idle(),"Volley 2 stays still after an early finish");
+            check(Double.isNaN(f.hardware.shotRpm),"After volley 2 the flywheel goes back to the distance table");
+            check(!f.hardware.feeding(),"After volley 2's window the gate closes and the feed stops");
+            f.advance(AutoPath.VOLLEY2_HOLD_AFTER_NS/1e9-.002);
+            check(f.follower.pathsStarted==6,"Volley 2 stays still for the 0.5 s hold after feeding");
+            f.advance(.003); f.drain(); f.drain();
+            check(f.follower.pathsStarted==7 && !f.hardware.feeding()
+                            && f.follower.currentPath().endPose().distance(PoseFactory.degrees().of(59.3283,124.8302,90))<1e-6,
+                    "After volley 2's hold the robot drives back from the wall to the end of path 5, not shooting");
+            checkSpeed(SPEED,"The drive back from the wall runs at route speed");
+            f.arrive(); f.drain();
+            check(f.follower.pathsStarted==8 && !f.hardware.feeding(),"Then path 6 begins");
             check(f.lever.position==FlowerLever.RETRACTED_POSITION && !f.lever.commands.contains(FlowerLever.DEPLOYED_POSITION),
                     "The flower stays OFF through path 6");
             checkSpeed(SPEED,"Path 6 (strafe under the FLOWER) runs at route speed");
             f.arrive(); f.drain();
-            check(f.follower.pathsStarted==7 && f.hardware.feeding(),"Still shooting into the FLOWER approach");
-            check(f.hardware.continuousRpm==AutoPath.FLOWER_RPM && AutoPath.FLOWER_RPM==3180,
-                    "From the start of path 7 the flywheel runs at a fixed 3180 RPM, not the distance table");
+            check(f.follower.pathsStarted==9 && f.hardware.output==BioBuzzAutoMechanisms.Kind.COLLECT && !f.hardware.feeding(),
+                    "Path 7 collects into the FLOWER (no shooting)");
             checkSpeed(BioBuzzAutoConfig.PICKUP_SPEED_FRACTION,"Path 7 FLOWER intake runs at pickup speed");
             check(f.lever.position==FlowerLever.DEPLOYED_POSITION && f.lever.pwm,"The flower deploys ON right before path 7");
             f.lever.pwm=false; f.tick();
@@ -209,31 +218,38 @@ public final class AutoPathMechanismRegression {
             if(stalled) {
                 f.nav.setPose(PoseFactory.degrees().of(42.40,131.0,90)); f.tick();
                 f.advance(AutoPath.FLOWER_STALL_NS/1e9-.001);
-                check(f.follower.pathsStarted==7 && !f.follower.idle(),"Keep pushing for the (1 s) FLOWER progress window");
+                check(f.follower.pathsStarted==9 && !f.follower.idle(),"Keep pushing for the (1 s) FLOWER progress window");
                 f.advance(.001);
             } else f.arrive();
             f.drain();
-            check(f.follower.pathsStarted==8 && !f.follower.idle()
+            check(f.follower.pathsStarted==10 && !f.follower.idle()
                             && Constants.foresightConfig.maxPathSpeed.get()==BioBuzzAutoConfig.PICKUP_SPEED_FRACTION,
                     "At the FLOWER the slight shuffle runs at pickup speed");
-            check(f.hardware.feeding() && f.hardware.continuousRpm==3180,"Still shooting at 3180 RPM during the FLOWER shuffle");
-            f.arrive(); f.drain();
-            check(f.follower.idle() && f.follower.pathsStarted==8,"After the shuffle the drive stops at the FLOWER");
-            long leaveAt=f.startedAt+Math.round(AutoPath.PARK_LEAVE_BY_S*1e9);
-            check(f.now<leaveAt-1_000_000_000L,"Test reaches the FLOWER well before the park time");
-            f.now=leaveAt-1_000_000L; f.tick(); f.drain();
-            check(f.follower.idle() && f.follower.pathsStarted==8 && Scheduler.isScheduled(f.route),
-                    "The robot stays at the FLOWER until the park time");
-            check(f.hardware.feeding() && f.hardware.continuousRpm==3180 && f.hardware.fullStops==0,
-                    "Volley 3: the shooting sequence stays on at 3180 RPM at the FLOWER");
-            check(f.lever.position==FlowerLever.DEPLOYED_POSITION,"The flower stays ON at the FLOWER (cleanup retracts it)");
+            check(f.hardware.output==BioBuzzAutoMechanisms.Kind.COLLECT,"Still collecting during the FLOWER shuffle");
             Pose atFlower=f.nav.state().pose();
-            f.now=leaveAt; f.tick(); f.drain(); f.drain();
-            check(f.follower.pathsStarted==9 && f.follower.currentPath().get(0).distance(atFlower)<1e-8
-                            && f.follower.currentPath().endPose().distance(PoseFactory.degrees().of(15.7092,122.0158,90))<1e-6,
-                    "At PARK_LEAVE_BY_S the robot parks with path 8 from where it is");
+            f.arrive(); f.drain();
+            Pose afterShuffle=f.nav.state().pose();
+            // No path 13 since 2026-12-06: volley 3 fires right at the FLOWER at a fixed 3090 RPM.
+            check(f.follower.idle() && f.follower.pathsStarted==10 && f.hardware.output==BioBuzzAutoMechanisms.Kind.SHOOT,
+                    "Right after the shuffle, volley 3 shoots stopped at the FLOWER (no path 13)");
+            check(f.hardware.shotRpm==3090.0,"Volley 3 shoots at a fixed 3090 RPM (team 2026-12-06)");
+            check(f.lever.position==FlowerLever.DEPLOYED_POSITION && f.lever.pwm
+                            && f.lever.commands.lastIndexOf(FlowerLever.RETRACTED_POSITION)<f.lever.commands.indexOf(FlowerLever.DEPLOYED_POSITION),
+                    "The flower stays ON (powered, never retracted) at the FLOWER for volley 3");
+            f.lever.pwm=false; f.tick();
+            check(f.lever.pwm && f.lever.position==FlowerLever.DEPLOYED_POSITION,"PWM is restored to hold the flower ON for volley 3");
+            check(atFlower.distance(afterShuffle)>=0,"(pose bookkeeping)");
+            long beforeVolley3=f.now;
+            f.volley(); // Volley 3: the real shooting action, aimed.
+            check(f.lever.position==FlowerLever.DEPLOYED_POSITION,"The flower stays ON through volley 3 (cleanup retracts it)");
+            f.drain(); f.drain();
+            check(f.follower.pathsStarted==11 && f.follower.currentPath().get(0).distance(afterShuffle)<1e-6
+                            && f.follower.currentPath().endPose().distance(PoseFactory.degrees().of(9.91,114.85,90))<1e-6,
+                    "After volley 3 the robot parks with path 14 from the FLOWER");
+            check(f.now-f.startedAt<Math.round(AutoPath.PARK_LEAVE_BY_S*1e9) && f.now>beforeVolley3,
+                    "With time to spare, volley 3 runs in full before the park");
             check(Constants.foresightConfig.maxPathSpeed.get()==AutoPath.SPEED_FRACTION,"The park runs at route speed");
-            check(f.hardware.feeding(),"Still shooting while parking");
+            check(!f.hardware.feeding(),"Not shooting while parking");
             f.arrive(); f.drain();
             check(f.follower.idle() && Scheduler.isScheduled(f.route),"Parked: the robot holds still until the auto ends");
         } finally { f.close(false); }
@@ -257,34 +273,46 @@ public final class AutoPathMechanismRegression {
             check(f.follower.pathsStarted==3,"The route continues to the second shot after a wall stall");
         } finally { f.close(false); }
     }
-    /** Still driving into the FLOWER at PARK_LEAVE_BY_S: park right away from where the robot is. */
+    /** Still driving into the FLOWER at VOLLEY3_START_BY_S: shortest volley 3 from where it is, then park. */
     static void lateParks() {
         Fixture f=new Fixture();
         try {
             f.toSecondShotApproach(); f.arrive(); f.drain();
-            f.volley(); f.advance(2); f.drain(); f.drain(); // Volley 2's four-second stop.
-            f.arrive(); f.drain();
-            check(f.follower.pathsStarted==7 && !f.follower.idle(),"Still driving into the FLOWER on path 7");
-            long leaveAt=f.startedAt+Math.round(AutoPath.PARK_LEAVE_BY_S*1e9);
-            f.nav.setPose(PoseFactory.degrees().of(42.10,120.0,90)); f.now=leaveAt-10_000_000L; f.tick();
-            f.nav.setPose(PoseFactory.degrees().of(42.10,121.0,90)); f.now=leaveAt-1_000_000L; f.tick(); f.drain();
-            check(f.follower.pathsStarted==7,"Before the park time, path 7 keeps going");
-            f.nav.setPose(PoseFactory.degrees().of(42.10,122.0,90)); f.now=leaveAt; f.tick(); f.drain(); f.drain();
-            check(f.follower.pathsStarted==8 && f.follower.currentPath().get(0).distance(PoseFactory.degrees().of(42.10,122.0,90))<1e-8
-                            && f.follower.currentPath().endPose().distance(PoseFactory.degrees().of(15.7092,122.0158,90))<1e-6,
-                    "At the park time the robot parks from wherever it is, even mid path 7");
+            f.volley(); f.advance(AutoPath.VOLLEY2_HOLD_AFTER_NS/1e9); f.drain(); f.drain(); // Volley 2's 0.5 s hold.
+            f.arrive(); f.drain(); // Back from the wall.
+            f.arrive(); f.drain(); // Path 6.
+            check(f.follower.pathsStarted==9 && !f.follower.idle(),"Still driving into the FLOWER on path 7");
+            long cutAt=f.startedAt+Math.round(AutoPath.VOLLEY3_START_BY_S*1e9);
+            f.nav.setPose(PoseFactory.degrees().of(42.10,120.0,90)); f.now=cutAt-10_000_000L; f.tick();
+            f.nav.setPose(PoseFactory.degrees().of(42.10,121.0,90)); f.now=cutAt-1_000_000L; f.tick(); f.drain();
+            check(f.follower.pathsStarted==9 && f.hardware.output==BioBuzzAutoMechanisms.Kind.COLLECT,
+                    "Before the cut-off, path 7 keeps collecting");
+            f.nav.setPose(PoseFactory.degrees().of(42.10,122.0,90)); f.now=cutAt; f.tick(); f.drain();
+            check(f.follower.pathsStarted==9 && f.follower.idle() && f.hardware.output==BioBuzzAutoMechanisms.Kind.SHOOT,
+                    "At the cut-off the robot stops and fires a short volley 3 from where it is");
+            boolean fed=false;
+            for(int i=0;i<200 && f.follower.pathsStarted==9;i++) {
+                f.advance(.02);
+                fed|=f.hardware.feeding();
+            }
+            f.drain();
+            check(fed,"The short volley 3 really feeds");
+            check(f.follower.pathsStarted==10 && f.follower.currentPath().get(0).distance(PoseFactory.degrees().of(42.10,122.0,90))<1e-8
+                            && f.follower.currentPath().endPose().distance(PoseFactory.degrees().of(9.91,114.85,90))<1e-6,
+                    "Volley 3 ends by the park time; then path 14 parks from wherever the robot is");
+            check(f.now-f.startedAt<=Math.round((AutoPath.PARK_LEAVE_BY_S+.05)*1e9),"The park starts by PARK_LEAVE_BY_S");
         } finally { f.close(false); }
     }
     static void delayedVolley() {
         Fixture f=new Fixture();
         try {
             f.toSecondShotApproach(); f.hardware.feedReady=false; f.arrive(); f.drain(); f.advance(4.1);
-            check(f.follower.pathsStarted==5,"Pause completion alone cannot bypass unfinished shooting");
+            check(f.follower.pathsStarted==6,"Pause completion alone cannot bypass unfinished shooting");
             f.hardware.feedReady=true;
             f.volley();
-            check(f.follower.pathsStarted==5,"Volley 2 stays still for 0.5 s after a late feed window");
+            check(f.follower.pathsStarted==6,"Volley 2 stays still for 0.5 s after a late feed window");
             f.advance(AutoPath.VOLLEY2_HOLD_AFTER_NS/1e9); f.drain(); f.drain();
-            check(f.follower.pathsStarted==6,"A late successful volley permits path 6 after the hold");
+            check(f.follower.pathsStarted==7,"A late successful volley permits the drive back from the wall after the hold");
         } finally { f.close(false); }
     }
     static void missingShotCounts() {
@@ -322,8 +350,8 @@ public final class AutoPathMechanismRegression {
             check(f.mechanisms.failure().isEmpty() && f.mechanisms.warning().contains("invalid feeder sensor"),
                     "A bad feeder-sensor sample is reported, not fatal");
             f.volley();
-            f.advance(4-BioBuzzAutoConfig.SHOOT_BURST_SECONDS-.21+.001); f.drain(); f.drain();
-            check(f.follower.pathsStarted==6,"The route keeps shooting and driving through sensor glitches");
+            f.advance(AutoPath.VOLLEY2_HOLD_AFTER_NS/1e9+.001); f.drain(); f.drain();
+            check(f.follower.pathsStarted==7,"The route keeps shooting and driving through sensor glitches");
         } finally { f.close(false); }
         Fixture strict=new Fixture(false);
         try {
@@ -331,7 +359,7 @@ public final class AutoPathMechanismRegression {
             int outputs=strict.hardware.controls; strict.hardware.valid=false;
             try { strict.tick(); throw new AssertionError("Strict sensor failure must abort"); }
             catch(IllegalStateException expected) {
-                check(strict.follower.pathsStarted==5 && strict.hardware.controls==outputs,
+                check(strict.follower.pathsStarted==6 && strict.hardware.controls==outputs,
                         "Diagnostic (strict) mode still blocks output on invalid sensors");
             }
         } finally { strict.close(false); }
@@ -373,7 +401,8 @@ public final class AutoPathMechanismRegression {
     }
     static void stopAtFlower(boolean servoFailure) {
         Fixture f=new Fixture();
-        f.toSecondShotApproach(); f.arrive(); f.drain(); f.volley(); f.advance(4); f.drain(); f.drain(); f.arrive(); f.drain();
+        f.toSecondShotApproach(); f.arrive(); f.drain(); f.volley(); f.advance(4); f.drain(); f.drain();
+        f.arrive(); f.drain(); f.arrive(); f.drain(); // Back from the wall, then path 6.
         check(f.lever.position==FlowerLever.DEPLOYED_POSITION,"Test stops during an active flower deployment");
         f.lever.failRetract=servoFailure;
         f.close(servoFailure);

@@ -46,6 +46,14 @@ public final class HiveTargetV2 {
     // Results of the latest update.
     public Cell cell = Cell.NONE;
     public double txDeg = Double.NaN;
+    /**
+     * tx of the chosen cluster's CENTER, estimated from two or more visible tags (NaN with fewer).
+     * The four tags sit in a symmetric row; their positions along it, as fractions of the outer
+     * tag's offset, are CLUSTER_ROW_FRACTION by id order (both clusters measured 2026-11-28: inner
+     * pair at 0.42-0.43 of the outer pair). Fitting tx = center + scale * fraction removes the bias of
+     * averaging a partial view, which was up to ~5 deg with only the outer tags in view.
+     */
+    public double centerTxDeg = Double.NaN;
     public double distanceM = Double.NaN;
     public int distanceTagId = -1;
     public int tagsUsed;
@@ -59,6 +67,45 @@ public final class HiveTargetV2 {
 
     public static int firstId(Robot.Alliance alliance) {
         return alliance == Robot.Alliance.RED ? Robot.RED_TAG_MIN : Robot.BLUE_TAG_MIN;
+    }
+
+    static final double[] CLUSTER_ROW_FRACTION = {1.0, 0.42, -0.42, -1.0};
+
+    /** Least-squares cluster-center tx from tags at known row fractions; NaN unless 2+ distinct tags. */
+    static double clusterCenterTx(double[] fractions, double[] tx, int n) {
+        if (n < 2) return Double.NaN;
+        double ms = 0, mt = 0;
+        for (int i = 0; i < n; i++) { ms += fractions[i]; mt += tx[i]; }
+        ms /= n;
+        mt /= n;
+        double sst = 0, sss = 0;
+        for (int i = 0; i < n; i++) {
+            sst += (fractions[i] - ms) * (tx[i] - mt);
+            sss += (fractions[i] - ms) * (fractions[i] - ms);
+        }
+        if (sss < 1e-9) return Double.NaN; // Same tag twice: no spread to fit.
+        return mt - (sst / sss) * ms;
+    }
+
+    /**
+     * Cluster-center tx from tag ids and their tx (AutoPath, from Robot.clusterTagIds/clusterTagTx).
+     * Every CELL's ids start a multiple of 4 above Robot.RED_TAG_MIN (30, 34, 38, 42), so the row
+     * position is (id - 30) % 4. NaN with fewer than 2 distinct tags of one cluster.
+     */
+    public static double clusterCenterTx(int[] ids, double[] tx) {
+        if (ids == null || tx == null) return Double.NaN;
+        int n = Math.min(ids.length, tx.length), used = 0, cluster = -1;
+        double[] fractions = new double[n], txs = new double[n];
+        for (int i = 0; i < n; i++) {
+            int offset = ids[i] - Robot.RED_TAG_MIN;
+            if (offset < 0 || !Double.isFinite(tx[i])) continue;
+            if (cluster < 0) cluster = offset / 4;
+            else if (offset / 4 != cluster) continue;
+            fractions[used] = CLUSTER_ROW_FRACTION[offset % 4];
+            txs[used] = tx[i];
+            used++;
+        }
+        return clusterCenterTx(fractions, txs, used);
     }
 
     public static Cell cellOf(int id, Robot.Alliance alliance) {
@@ -86,6 +133,7 @@ public final class HiveTargetV2 {
     private void clearResult() {
         cell = Cell.NONE;
         txDeg = Double.NaN;
+        centerTxDeg = Double.NaN;
         distanceM = Double.NaN;
         distanceTagId = -1;
         tagsUsed = lowCount = highCount = 0;
@@ -128,8 +176,12 @@ public final class HiveTargetV2 {
         }
 
         double txSum = 0;
+        int clusterBase = firstId(alliance) + (choice == Cell.HIGH_IDS ? 4 : 0);
+        double[] fractions = new double[tags.size()], txs = new double[tags.size()];
         for (Tag tag : tags) {
             if (tag == null || !Double.isFinite(tag.txDeg) || cellOf(tag.id, alliance) != choice) continue;
+            fractions[tagsUsed] = CLUSTER_ROW_FRACTION[tag.id - clusterBase];
+            txs[tagsUsed] = tag.txDeg;
             txSum += tag.txDeg;
             tagsUsed++;
             // Nearest tag of the chosen CELL, matching how the distance table was measured.
@@ -142,5 +194,6 @@ public final class HiveTargetV2 {
         cell = choice;
         lastChoice = choice;
         txDeg = txSum / tagsUsed;
+        centerTxDeg = clusterCenterTx(fractions, txs, tagsUsed);
     }
 }

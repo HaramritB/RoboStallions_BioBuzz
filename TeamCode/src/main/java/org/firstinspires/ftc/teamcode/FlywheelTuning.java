@@ -43,10 +43,11 @@ public class FlywheelTuning extends OpMode {
     /** Every distinct table speed, plus 3300 for a little headroom above the farthest shot. */
     static final double[] TEST_RPMS = testRpms();
 
+    /** Every distinct calibrated table speed (repeats skipped), then 3300 as headroom. */
     private static double[] testRpms() {
-        double[] calibrated = Robot.shooterCalibrationRpms();
-        double[] speeds = Arrays.copyOf(calibrated, calibrated.length + 1);
-        speeds[calibrated.length] = 3300.0;
+        double[] speeds = Arrays.stream(Robot.shooterCalibrationRpms()).distinct().sorted().toArray();
+        speeds = Arrays.copyOf(speeds, speeds.length + 1);
+        speeds[speeds.length - 1] = 3300.0;
         return speeds;
     }
     /** Right stick click cycles these: 90 (previous V2 trial), 150, 180 (V2 TeleOp now, old baseline). */
@@ -54,8 +55,9 @@ public class FlywheelTuning extends OpMode {
     private static final long VOLTAGE_REFRESH_NS = 500_000_000L;
     private static final long TELEMETRY_PERIOD_NS = 150_000_000L;
     private static final long GATE_OPEN_WAIT_NS = 250_000_000L;
-    private static final long GATE_RELIEF_NS = 100_000_000L;
-    private static final double GATE_RELIEF_POWER = 0.30;
+    // Same reversal as TeleOp V2 / AutoPath (Robot.GATE_RELIEF_MS / GATE_RELIEF_POWER).
+    private static final long GATE_RELIEF_NS = Math.round(Robot.GATE_RELIEF_MS * 1e6);
+    private static final double GATE_RELIEF_POWER = Robot.GATE_RELIEF_POWER;
     static final String DATALOG_SUBFOLDER = "java/src/Datalogs";
     static final String VOLLEY_FILE = "shooter_volleys.csv";
     private static final int SUMMARY_LINES = 4;

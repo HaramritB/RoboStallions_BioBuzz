@@ -8,14 +8,49 @@ Main is not modified. The newer separate **BioBuzz Auto** route from the teammat
 ## Current scoring entry: AutoPath (BioBuzz FTC 2026)
 
 Select **AutoPath** for the working route with shooter/turret/intake/feeder integration.
+Select **AutoPath Feed Wait** for the same auto with the transmission pausing between balls until the
+flywheel is back at speed (`BioBuzzAutoConfig.FEED_WAIT_FOR_FLYWHEEL` on for that OpMode only; see V2.md).
 Select **AutoPath (Drive Only)** to run the same route and pauses without
 initializing mechanism hardware. The separate **BioBuzz Auto** from the latest pull is
 unchanged. The older BioBuzz Pedro Auto description below refers to its own implementation.
 
-AutoPath follows the supplied eight-segment route (path 8 = park, 2026-11-14). Every segment runs at the 90% modeled
-speed except the two that drive into balls: **path 2** (into the four wall balls) and
+AutoPath follows the supplied route: paths 1-5, a drive into the top wall for volley 2 and back, paths 6-7, the FLOWER shuffle, volley 3 at the FLOWER and path 14 (park), team route of 2026-12-06 (path 13 removed). Every segment runs at the 100% modeled
+speed (90% before 2026-12-05) except the two that drive into balls: **path 2** (into the four wall balls) and
 **path 7** (FLOWER intake), which use 35% / 18 in/s. AutoPath (Drive Only) uses the same
 speeds so it rehearses the real run.
+
+**Camera drift correction (2026-11-28).** The Limelight is back on the turret, but only to correct
+odometry drift, the way top teams combine the two: odometry still drives the aim every loop, and the
+camera corrects the pose estimate (Meta^Infinity blends camera fixes into x/y with a Kalman filter and
+keeps the offset; RevAmped's Kalman filter uses the bearing to a landmark, which suits a turret camera).
+`CameraPoseCorrector` keeps a correction (dx, dy, dHeading) on top of the raw odometry. Each fresh
+frame of one CELL's tag cluster, taken while the chassis and turret are slow, gives the bearing to that
+CELL (turret angle + tag offset); only the bearing is used (no camera distance). The low-id clusters
+(blue 38-41, red 30-33) are the far CELL, the high-id clusters (blue 42-45, red 34-37) the START-side CELL (red fixed 2026-12-06 from the match logs: it was swapped, so on red the vision lock never engaged and camera fixes pulled odometry off)
+(audience at the far wall). Frames more than 12 deg off the corrected pose are rejected; the correction
+stays when tags leave view; a re-localize clears it. It runs in TeleOp V2 and AutoPath (aim and shot
+distance only; Pedro's path following is untouched). Telemetry: `Camera fix` (V2) or the
+Shooter/aiming line (AutoPath); the AutoPath run log has `cam_dx_in, cam_dy_in, cam_dheading_deg,
+cam_fixes`. **Field check:** with auto-aim on, nudge the aim 4 deg right (D-pad); the `Camera fix` tag
+offset must read about -4. If it reads +4, set `CameraPoseCorrector.TAG_OFFSET_SIGN = -1`.
+
+**Shot distance with the camera back (2026-11-28).** The RPM table was recorded with the Limelight's
+straight-line camera-to-tag distance, so with tags in view the shot uses that distance again (V2: the
+chosen CELL's tags through the median/hold filter; AutoPath: the nearest tag, median of 5). Without tags
+the odometry floor range is converted to the same measure with the tag height above the camera
+(`FieldGeometry.SHOT_HEIGHT_IN`, default 40 in), which is learned automatically whenever a camera distance
+and an odometry range are available together while slow. V2 telemetry shows the fallback height and
+sample count on the `Shot distance` line.
+
+**Measured tag layout (2026-11-28 camera log).** A TeleOp V2 test drive after a park-corner re-localize
+(camera log `camera_<millis>.csv` in `FIRST/java/src/Datalogs`) was triangulated: tag offset sign +1 and
+turret zero/scale are right (0.35 deg rms), but each CELL's four tags sit in a 9 in row on the CELL's
+outer face (blue far tags 38-41 at x = 60.7, 58.2, 54.4, 51.8, y = 85.1), not at the CELL center. The old
+filter used the CELL center, so a frame showing one edge tag dragged the pose up to 17 in. The filter now
+uses the measured position of the visible tags (`FieldGeometry.tagLandmarkIn`); clusters without
+measured tags are used only with all four tags in view. Our HIVE x is the tag center, 56.3 in
+(`FieldGeometry.HIVE_X_MEASURED_OFFSET_IN = -1.45`; set it to 0 for the manual estimate), and the camera
+fix gates are tighter (10 in/s, 30 deg/s turn, 15 deg/s turret).
 
 **No Limelight (2026-11-23).** The camera is no longer on the robot. With the Pedro pose, AutoPath
 aims the turret purely from odometry at our HIVE's CELL on the robot's half of the field (official
@@ -64,38 +99,62 @@ shifts every odometry shot (+ = right/clockwise, - = left); it applies to AutoPa
    shot phase, gate) to `/sdcard/FIRST/java/src/Datalogs/autopath_<millis>.csv` on the Control
    Hub. Telemetry shows the file name. Pull with
    `adb pull /sdcard/FIRST/java/src/Datalogs/` after a run.
-3. Collect on paths 1–2 and through the 0.7 s stop at the wall. Path 2 drives
-   all the way to (7.994, 0) and ends on Pedro's end-of-path signal; there is no early
-   stop. As a safety net, if balls block the robot first, it continues after 0.7 s without 0.25 in
+3. Collect on paths 1–2 and through the 0.35 s stop at the wall. Path 2 drives toward
+   (7.346, 3.0739) (team-tweaked 2026-11-29) and ends on Pedro's end-of-path signal; there is no early
+   stop. If balls or the wall block the robot first, it continues after 0.35 s without 0.25 in
    of progress, so the wall can never hang the route. The wall shuffle was removed on 2026-11-14
-   to give the FLOWER more time. (`AutoPath.WALL_TIME_SCALE = 0.7` still scales the stall and pause.)
-4. Follow paths 3–5 to the second shooting spot and shoot volley 2 with the full 2.0 s feed
-   window. For accuracy the robot stays stopped at least **4 s** after arriving and at least
-   **0.5 s** after the feed window ends (`VOLLEY2_MIN_STOP_NS`, `VOLLEY2_HOLD_AFTER_NS`).
-   The flower lever stays OFF.
-5. **From the start of volley 2 to the end of the auto the shooting sequence stays on**
-   (2026-11-14): volley 2 still waits for a stable, aimed flywheel and keeps its 4 s stop, but when
-   its feed window ends the gate never closes. Gate open, intake + transmission feeding and turret
-   tracking continue through paths 6–7 and at the FLOWER (`continueFeedingAfterShot()`; the run log's
-   shot_phase column shows `CONTINUOUS`). Path 6 holds volley 2's RPM, so volley 2 is not affected;
-   from the start of path 7 the flywheel runs at a fixed **3180 RPM** (`AutoPath.FLOWER_RPM`), not the
-   distance table. The flower lever stays OFF through path 6 and deploys right before path 7.
-6. **Volley 3 = staying at the FLOWER.** Path 7 drives in at pickup speed; after 1 s without
-   progress (`FLOWER_STALL_NS`) the robot does a **slight shuffle** from where it stopped (1.5 in right,
-   then 1.5 in left, back to center, back off 1.5 in, push 1 in past the stop point; heading held, pickup
-   speed, still shooting; ends after 0.35 s without movement or at 1.75 s; `FLOWER_SHUFFLE_*`), then
-   stays there, still shooting at 3180 RPM,
-   until **27.5 s** after START (`PARK_LEAVE_BY_S`). There is no separate pickup or volley-3 start time.
-7. **Park (path 8):** at 27.5 s the robot drives the ~35 in park curve to (15.7092, 122.0158) from
-   wherever it is (~1.9 s at 90% by the old path-8 log), still shooting, and holds still there. If it
-   has not reached the FLOWER by 27.5 s it parks immediately. Only part of the robot needs to be in
-   the zone. Cleanup at the end of the OpMode closes the gate, stops the motors and retracts the flower.
+   to give the FLOWER more time. (`AutoPath.WALL_TIME_SCALE = 0.35`, halved from 0.7 on 2026-11-29,
+   scales the stall and pause.)
+4. Follow paths 3–5 to the end of path 5 (59.3283, 124.8302), then (team route 2026-12-06) drive straight
+   ahead into the top wall at pickup speed, heading 90 deg, aiming 1 in past wall contact
+   ((59.3283, 136.67); the robot is 16.66 in long). It stops on arrival or after 0.35 s without 0.25 in of
+   progress (`WALL_STALL_NS`), so the wall can never hang the route. Volley 2 shoots there at a fixed
+   **3100 RPM** (`AutoPath.VOLLEY2_RPM`; the distance table is ignored for this volley) with a 1.6 s feed
+   window (was 2.0 s until 2026-12-06; the logged volleys all cleared by ~0.9 s). For accuracy the robot
+   stays stopped **0.5 s** after the feed window ends (`VOLLEY2_HOLD_AFTER_NS`). The flower lever stays OFF.
+   The robot's left side passes ~0.4 in from the FLOWER's right edge (x 50.1) on the way in: check it on
+   the field.
+5. **After volley 2 the gate closes** and the robot drives straight back to the end of path 5 at route speed,
+   not shooting. Then path 6 runs at route speed; the flower lever deploys right before path 7.
+6. **FLOWER pickup:** path 7 drives in at pickup speed collecting (intake + transmission); after 1 s
+   without progress (`FLOWER_STALL_NS`) the robot does the **slight shuffle** from where it stopped
+   (five robot-relative waypoints, heading held, pickup speed, collecting; ends after 0.35 s without
+   movement or at 1.75 s; `FLOWER_SHUFFLE_*`).
+7. **Volley 3 at the FLOWER** (path 13 removed 2026-12-06): a stopped volley right where the shuffle ended,
+   aimed, at a fixed **3090 RPM** (`AutoPath.VOLLEY3_RPM`), 1.6 s feed, flower still ON.
+   It is sized at its start to finish by the park time: shorter feed if time is short, skipped below
+   0.6 s of feed (`AutoPath.volley3Plan`). If the robot is still in the FLOWER pickup at
+   `VOLLEY3_START_BY_S` (24.95 s), the pickup is cut and the shortest volley 3 fires from where it is.
+   The spin-up timeout runs until feeding starts, so the plan budgets getting ready (>= 0.6 s), the gate
+   opening (`VOLLEY3_GATE_S`, 0.3 s) and a 0.25 s margin. Before 2026-12-06 it left out the gate: with
+   2.68 s left volley 3 got 0.53 s, was ready at 0.34 s, opened the gate and was skipped before feeding.
+8. **Park (path 14):** by **26.7 s** after START (`PARK_LEAVE_BY_S`) the robot drives the park curve from
+   the FLOWER to (9.91, 114.85) through (47.1078, 90.981), heading held at ~90 deg, and holds still.
+   Cleanup at the end of the OpMode closes the gate, stops the motors and retracts the flower.
+
+**Fixed volley RPMs (2026-12-06).** Volleys 2 and 3 shoot at the team's fixed 3100 / 3090 RPM
+(`BioBuzzAutoMechanisms.shootFor(..., rpm)` sets `RobotHardware.setShotRpm` for that action only); the
+flywheel goes back to the distance table as soon as the volley ends. The preload volley still uses the table.
+The wall leg adds ~1.5-2 s to the route compared with shooting at the end of path 5, so watch the
+volley 3 time on the field.
+
+**Faster volleys (2026-12-05).** The run log showed volley 2 waiting the full 3.5 s force-feed time with
+the flywheel already spinning: it held ~3000 RPM against a 3056 target, and the 42.9 RPM encoder steps
+kept flicking it out of the +/-50 ready band. Auto now scales the hub F with battery voltage like
+TeleOp V2 (`BioBuzzAutoConfig.SHOOTER_VOLTAGE_COMPENSATION`, `Robot.compensateShooterForVoltage`) and
+the ready band is +/-65 RPM (`SHOOT_READY_RPM_TOLERANCE`). The flywheel already idles at the table RPM
+for the whole route (`keepShooterReady`), so it is up to speed when each pickup ends.
+
+**Timing warning (2026-12-05 run log):** volley 2 ended at 24.1 s and path 6 was still running at 26.7 s
+(both volley spin-ups took ~3.5 s). At that pace the FLOWER pickup is cut and volley 3 is short or
+skipped; save ~3-4 s earlier in the route to get the full FLOWER pickup and volley 3. Since then: route speed 100%, faster volley readiness (above), and no 4 s minimum stop at volley 2
+(it now leaves ~0.5 s after its feed window).
 
 **Timing (2026-11-14, from the run log of that day).** The previous run spent 0 s at the FLOWER: it
 arrived at 23.9 s and the 24 s cutoff fired. Time found: volleys 1 and 3 feed for **1.25 s**
 instead of 2.0 s (`AutoPath.SHORT_FEED_S`; in every logged volley the gate ball sensor last saw a
 ball 0.3–0.6 s into the window), the wall shuffle is gone (~1.5 s), and route speed is 90% (was 85%).
-Volley 2 keeps the 2.0 s feed.
+Volley 2 kept the 2.0 s feed (1.6 s since 2026-12-06).
 
 Mechanisms use Robot.initMechanismsOnly, keeping Pedro as the sole drive controller.
 Both full Robot and mechanism-only initialization select AUTO hub bulk caching and clear
@@ -106,8 +165,12 @@ Each active loop first updates Pedro, then supplies its CW-converted heading/tur
 Robot.updateMechanismSensors. Robot.aimTurret(true, 0), distanceBasedShooterRpm and
 updateShooter(baseRpm) reuse TeleOp's aiming and measured RPM interpolation/PIDF.
 Collection uses Robot.updateManualFeeder with the calibrated gate closed, in the **same
-gamepad 1 RIGHT-trigger direction as the shooting feed** (intake -1, transmission -1; was -0.6 until 2026-11-23), so
-balls stack against the closed gate. Shooting is a
+gamepad 1 RIGHT-trigger direction as the shooting feed**, so balls stack against the closed gate.
+Since 2026-12-03 it uses TeleOp V2's collecting powers: intake 1.0 / transmission 0.7
+(`Robot.INTAKE_COLLECT_POWER` / `TRANSMISSION_COLLECT_POWER`), then intake 1.0 / transmission 0.5 once the
+ball sensor sees a ball (`INTAKE_BALL_SEEN_POWER` / `TRANSMISSION_BALL_SEEN_POWER`); tune them with the
+**Collect Power Tuner** OpMode. `BioBuzzAutoConfig.COLLECT_AT_TELEOP_POWERS = false` goes back to full power
+(intake -1, transmission -1). The always-on roller between pickups and shooting stay at full power. Shooting is a
 single continuous burst using the same manual feeder motor control:
 
 - Between volleys (driving, intake, pauses) the flywheel holds the calibrated RPM and the
@@ -125,7 +188,8 @@ single continuous burst using the same manual feeder motor control:
   volley cannot start within **6 s** (broken flywheel/gate), skip it and continue the route.
 - **Gate first, then feed:** command calibrated OPEN, wait **GATE_OPEN_WAIT_SECONDS = 0.25 s**
   for the servo to travel (AutoPath backs the transmission outward for the first
-  **GATE_RELIEF_SECONDS = 0.10 s** to unload the gate), then start both motors together
+  **GATE_RELIEF_SECONDS** = `Robot.GATE_RELIEF_MS` (0.10 s) at `Robot.GATE_RELIEF_POWER` (1.00) to unload the
+  gate, shared with TeleOp V2 where gamepad 2 tunes them live; feeding waits for it to end), then start both motors together
   in **gamepad 1 RIGHT-trigger** direction: intake -INTAKE_POWER and transmission
   -TRANSMISSION_INDEX_POWER. If the tag is lost while the gate is open, the turret holds
   still instead of sweeping.
@@ -143,7 +207,7 @@ single continuous burst using the same manual feeder motor control:
   abort-on-failure behavior.
 
 The shooter uses the same measured distance/RPM interpolation and tuned PIDF as TeleOp:
-**1.39 m -> 3215 RPM, 1.52 m -> 3220, 1.62 m -> 3235**. Interpolate between
+the 2026-12-04 table, **1.43 m -> 3025 RPM ... 1.58 m -> 3100 ... 1.95 m -> 3235** (12 points, see SHOOTER_TUNING.md). Interpolate between
 points and clamp beyond the measured endpoints, as in Robot.rpmForDistance. Auto uses its
 stricter 50-RPM stable-speed qualification; TeleOp's existing 100-RPM readiness tolerance is
 unchanged. Auto looks up the table with the **median of the last five fresh tag distances**,
@@ -151,10 +215,27 @@ so one bad Limelight frame cannot change the shot, and holds that distance for u
 missing frames before using the 3215 no-tag default. Once the gate opens, latch that RPM for
 the stationary burst. No fixed 4000 RPM/color-based shooting target replaces the measured table.
 
-AutoPath commands the `flower` servo OFF as soon as INIT is pressed (and again at START). It stays
+**TeleOp V2 changes brought into AutoPath (2026-11-29).**
+- **Feed waits for the flywheel (OFF since 2026-12-02, heavier flywheel).** During a volley and during continuous feeding the gate stays open and
+  the intake keeps running, but the transmission holds the next ball while the flywheel is recovering
+  (BOOST) or more than 90 RPM over target (`Robot.feedShouldWait`; off with
+  `BioBuzzAutoConfig.FEED_WAIT_FOR_FLYWHEEL = false`). In TeleOp a 3-ball burst took about 1.0-1.05 s with
+  this, inside the 1.6 s (volley 1) and 2.0 s (volley 2) feed windows. The predictive boost exit and the
+  0.70 shooting feed were already shared through `Robot`.
+- **Vision lock.** Odometry aims the turret; with two or more tags of the aimed CELL in view the Limelight
+  centers it on the tag cluster's center (`HiveTargetV2.clusterCenterTx` from `Robot.clusterTagIds` /
+  `clusterTagTx`), back to odometry 300 ms after the tags leave once the robot moves (held while it stands
+  still since 2026-12-04, `VISION LOCK HELD`). Off with `BioBuzzAutoConfig.VISION_LOCK = false`. The camera
+  drift correction re-centres after 15 agreeing steady frames more than 12° off (2026-12-04, see V2.md).
+- **Run log.** `autopath_*.csv` gains `rpm_slope`, `feed_wait`, `center_tx_deg` and `vision_locked`;
+  `turret_state` reads `VISION LOCK` or `ODOMETRY`.
+- **Not changed:** the stable-speed check stays +/-50 RPM for 0.30 s. TeleOp's READY light is +/-25, but a
+  settled flywheel reads within +/-25 only about 22% of loops, so Auto would almost always force-feed.
+
+AutoPath commands the flower ramp servos (`flowerLeft`, and `flowerRight` mirrored as `1 - position`) OFF as soon as INIT is pressed (and again at START). It stays
 OFF through path 5, volley 2 and path 6, deploys ON right before path 7,
 stays ON through path 7 and the FLOWER pickup, and stays ON for the final volley shot from the FLOWER; only the end of the OpMode
-retracts it. The end of the OpMode, STOP or a failure also retracts it. FlowerLever shares TeleOp's ON=0.5/OFF=0.145 positions and
+retracts it. The end of the OpMode, STOP or a failure also retracts it. FlowerLever shares TeleOp's ON=0.41/OFF=0.785 (left; right 0.57/0.215) positions and
 PWM-enable/restore behavior. AutoPath (Drive Only) never maps or commands it.
 
 Scoring needs intake, transmission, turret, shooter, torqueservo1, **flower** and
@@ -349,14 +430,26 @@ heading, settled motion, unexpected path replacement, cancellation, and timeouts
 subsequent movements after failure. Stop clears follower state, writes zero drivetrain
 power, and cancels scheduler commands before reset.
 
+## Park Auto (far corner)
+
+**Park Auto (far corner)** (team request 2026-12-06) only parks. Set the robot pressed square into the
+far-wall corner on the parking-zone side, facing the far wall (the re-localize corner, (8.83, 132.67) at
+90 deg), with the turret pointed straight backward. At START it drives straight back at route speed to
+AutoPath's park spot (9.91, 114.85) in the far half of the parking zone, heading held at 90 deg, and holds
+still. Drive only: no mechanisms. Like AutoPath it writes its pose into the Pinpoint (which no TeleOp
+resets) and carries the turret zero, so every TeleOp starts from where it parked. Visualizer file:
+`TeamCode/BioBuzz_ParkAuto.pp`.
+
 ## Direct route: AutoPath
 
-**AutoPath** and **AutoPath (Drive Only)** follow the same eight-segment geometry and
+**AutoPath** and **AutoPath (Drive Only)** follow the same route geometry (drive-only waits 2.6 s at the wall in place of volley 2 and 2 s at the FLOWER in place of volley 3) and
 heading profiles and speeds. Path 2 runs to its end at (7.994, 0), with a 1-second
-no-progress safety stop. The second shooting stop is after path 5. Path 7 targets (42.0421, 139.2817);
+no-progress safety stop. The second shooting stop is at the top wall, straight ahead of the end of path 5. Path 6 ends at (46.3331, 112.0792) and path 7 targets
+(46.4542, 139.1063), lined up with the FLOWER's center (team-tweaked route, 2026-11-29);
 if the approach stalls for one second without 0.25 inch of new progress, the pickup starts and
-the robot stops there and keeps shooting,
-then keeps shooting at 3180 RPM from the FLOWER (no path 8) until the auto ends. Verify wall and FLOWER contact and total run time on the field.
+the robot stops there and shuffles (collecting), shoots volley 3 from there and parks on path 14. Verify wall and FLOWER contact and total run time on the field.
+The FLOWER shuffle (2026-11-29) is the tweaked route's five waypoints (`AutoPath.FLOWER_SHUFFLE_STEPS_IN`),
+each kept as its offset from the path 7 end point and applied from where the robot actually stops.
 
 ## Earlier scoring integration
 

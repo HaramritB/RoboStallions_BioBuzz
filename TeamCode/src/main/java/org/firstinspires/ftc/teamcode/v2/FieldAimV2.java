@@ -105,6 +105,23 @@ public final class FieldAimV2 {
      * "aimed" needs no camera confirmation.
      */
     public boolean odometryOnly;
+    /**
+     * TeleOp vision lock (2026-11-29): with odometryOnly, fresh camera frames of the aimed CELL move
+     * the target point onto the tags (latency-compensated, like the camera mode), and the turret
+     * follows it; once no frame has arrived for VISION_LOCK_HOLD_MS the target returns to the fixed
+     * odometry CELL position.
+     */
+    public boolean visionLock;
+    public static double VISION_LOCK_HOLD_MS = 300;
+    /**
+     * 2026-12-04: once locked, keep the camera-locked aim through tag dropouts for as long as the
+     * chassis has not moved since the last frame (within VISION_LOCK_STILL_IN / _DEG), instead of
+     * snapping back to the odometry CELL after VISION_LOCK_HOLD_MS. Balls crossing the camera blink
+     * the tags out mid-volley; with drifted odometry the turret used to swing ~13 deg and back.
+     */
+    public static boolean VISION_LOCK_HOLD_WHILE_STILL = true;
+    public static double VISION_LOCK_STILL_IN = 1.0;
+    public static double VISION_LOCK_STILL_DEG = 2.0;
     /** Operator trim added to the aim goal, degrees clockwise. Applies immediately. */
     public double aimTrimDeg;
 
@@ -116,6 +133,9 @@ public final class FieldAimV2 {
     private double guessX = Double.NaN, guessY = Double.NaN;
     private double guessAimStartMs = Double.NaN;
     private double lastObservationMs = Double.NEGATIVE_INFINITY;
+    // Chassis pose at the last camera frame and now (vision-lock hold while still).
+    private double lockPoseX = Double.NaN, lockPoseY = Double.NaN, lockPoseH = Double.NaN;
+    private double poseX = Double.NaN, poseY = Double.NaN, poseH = Double.NaN;
     private double lastFrameTimestamp = Double.NaN;
     private double cameraGoalDeg = Double.NaN;
     private double cameraGoalMs = Double.NEGATIVE_INFINITY;
@@ -167,6 +187,8 @@ public final class FieldAimV2 {
         targetConfirmed = targetValid;
         targetIsGuess = false;
         guessAimStartMs = Double.NaN;
+        lastObservationMs = Double.NEGATIVE_INFINITY; // A new CELL starts from odometry.
+        pendingJumpFrames = 0;
     }
 
     /** Forget every target (alliance change, re-zero, or a deliberate reset). */
@@ -174,6 +196,7 @@ public final class FieldAimV2 {
         if (odometryOnly) { // The fixed field target survives a re-zero; only state resets.
             settled = returning = false;
             pendingJumpFrames = 0;
+            dropVisionLock();
             return;
         }
         targetValid = targetConfirmed = targetIsGuess = false;
@@ -186,6 +209,44 @@ public final class FieldAimV2 {
         pendingJumpFrames = 0;
         settled = returning = false;
         if (Double.isFinite(guessX) && Double.isFinite(guessY)) setGuess(guessX, guessY);
+    }
+
+    /**
+     * The pose was reset (re-localize): forget the pose history so the jump is not read as chassis
+     * motion (a 40 in jump over the 60 ms velocity window would be ~650 in/s of feedforward), and drop
+     * any vision lock placed with the old pose.
+     */
+    public void poseJumped() {
+        histCount = 0;
+        histNext = 0;
+        lockPoseX = lockPoseY = lockPoseH = Double.NaN;
+        settled = false;
+        dropVisionLock();
+    }
+
+    /** Back to the fixed odometry CELL position (vision lock lost, CELL switch or reset). */
+    private void dropVisionLock() {
+        lastObservationMs = Double.NEGATIVE_INFINITY;
+        pendingJumpFrames = 0;
+        if (odometryOnly && Double.isFinite(guessX) && Double.isFinite(guessY)) {
+            targetX = guessX;
+            targetY = guessY;
+        }
+    }
+
+    /** True while camera frames of the aimed CELL steer the turret (TeleOp vision lock). */
+    public boolean visionLocked() {
+        if (!odometryOnly || !visionLock) return false;
+        if (clockMs.getAsDouble() - lastObservationMs < VISION_LOCK_HOLD_MS) return true;
+        return VISION_LOCK_HOLD_WHILE_STILL && lockHeldStill();
+    }
+
+    /** True while a lock exists and the chassis has not moved since its last camera frame. */
+    public boolean lockHeldStill() {
+        if (!Double.isFinite(lastObservationMs) || !Double.isFinite(lockPoseX) || !Double.isFinite(poseX)) return false;
+        double moved = Math.hypot(poseX - lockPoseX, poseY - lockPoseY);
+        double turned = Math.abs(Math.toDegrees(wrapRad(poseH - lockPoseH)));
+        return moved <= VISION_LOCK_STILL_IN && turned <= VISION_LOCK_STILL_DEG;
     }
 
     public boolean hasTarget() { return targetValid; }
@@ -213,7 +274,7 @@ public final class FieldAimV2 {
         if (odometryOnly) {
             return targetValid && !returning && Double.isFinite(goalDeg) && Double.isFinite(turretDeg)
                     && Math.abs(goalDeg - turretDeg) < AIM_TOLERANCE_DEG
-                    && state.startsWith("ODOMETRY");
+                    && (state.startsWith("ODOMETRY") || state.startsWith("VISION LOCK"));
         }
         return targetConfirmed && !returning && Double.isFinite(goalDeg) && Double.isFinite(turretDeg)
                 && observationAgeMs() < AIM_MAX_OBSERVATION_AGE_MS
@@ -236,10 +297,13 @@ public final class FieldAimV2 {
             return 0;
         }
         record(now, in.turretDeg, poseOk, in.xIn, in.yIn, in.headingRad);
+        poseX = poseOk ? in.xIn : Double.NaN;
+        poseY = poseOk ? in.yIn : Double.NaN;
+        poseH = poseOk ? in.headingRad : Double.NaN;
         updateChassisVelocity(now, poseOk, in);
 
-        // 1) A new camera frame moves the target point (never in odometry-only mode).
-        if (!odometryOnly && in.cameraUsable && in.observationFresh && Double.isFinite(in.errorDeg)
+        // 1) A new camera frame moves the target point (in odometry-only mode only with vision lock).
+        if ((!odometryOnly || visionLock) && in.cameraUsable && in.observationFresh && Double.isFinite(in.errorDeg)
                 && Double.isFinite(in.frameTimestamp) && Double.isFinite(in.frameAgeMs)
                 && in.frameAgeMs >= 0 && in.frameAgeMs < STALE_MS
                 && in.frameTimestamp != lastFrameTimestamp) {
@@ -262,6 +326,8 @@ public final class FieldAimV2 {
         }
 
         // 3) Choose what to aim at.
+        boolean locked = visionLocked();
+        if (odometryOnly && !locked && (targetX != guessX || targetY != guessY)) dropVisionLock();
         double desired;
         double desiredRate;
         String label;
@@ -300,7 +366,8 @@ public final class FieldAimV2 {
             double bearingRate = (relY * chassisVxInS - relX * chassisVyInS) / r2;
             desiredRate = omegaDegS - Math.toDegrees(bearingRate);
             boolean freshVision = now - lastObservationMs < CAMERA_REACQUIRE_MS;
-            label = odometryOnly ? "ODOMETRY"
+            label = odometryOnly ? (locked ? (now - lastObservationMs < VISION_LOCK_HOLD_MS ? "VISION LOCK" : "VISION LOCK HELD")
+                    : "ODOMETRY")
                     : targetIsGuess ? "PRE-AIM GUESS"
                     : !targetConfirmed ? "FIELD HOLD"
                     : freshVision ? "TRACK" : "FIELD TRACK (odometry)";
@@ -357,6 +424,10 @@ public final class FieldAimV2 {
         if (Math.abs(in.errorDeg) >= gains.deadbandDeg) searchDirection = in.errorDeg > 0 ? 1 : -1;
 
         boolean poseAtCapture = histPose[pair[0]] && histPose[pair[1]];
+        // The hold compares against the pose when this frame arrived (the newest pose).
+        lockPoseX = poseX;
+        lockPoseY = poseY;
+        lockPoseH = poseH;
         if (!poseAtCapture) return;
         double x = lerp(histX[pair[0]], histX[pair[1]], f);
         double y = lerp(histY[pair[0]], histY[pair[1]], f);

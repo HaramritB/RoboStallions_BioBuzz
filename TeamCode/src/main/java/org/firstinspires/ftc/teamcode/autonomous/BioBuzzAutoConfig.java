@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.autonomous;
 
+import org.firstinspires.ftc.teamcode.Robot;
+
 import com.pedropathing.math.Pose;
 import com.pedropathing.math.Velocity;
 
@@ -25,7 +27,32 @@ public final class BioBuzzAutoConfig {
     public static final double SHOOT_SPINUP_TIMEOUT_S = 6.0;
     // Continuous feed window AFTER the gate has finished opening; tune from robot trials.
     public static final double SHOOT_BURST_SECONDS = 2.0;
-    public static final double SHOOT_READY_RPM_TOLERANCE = 50.0;
+    // Auto needs 0.30 s in a row inside the band. The encoder reads in 42.9 RPM steps, so with +/-50 a
+    // flywheel ~20 RPM low flickered between "in" (3043 of 3056) and "out" (3000) and never qualified:
+    // volley 2 of the 2026-12-05 run waited for the 3.5 s force-feed with the flywheel at speed.
+    // +/-65 (1.5 reading steps) since 2026-12-05.
+    public static final double SHOOT_READY_RPM_TOLERANCE = 65.0;
+    /**
+     * Scale the hub velocity F with battery voltage in Auto, like TeleOp V2 (Robot.SHOOTER_F is given at
+     * Robot.SHOOTER_F_REFERENCE_VOLTS). Without it the flywheel held ~50 RPM under target on a sagging
+     * battery (2026-12-05 run log: 3000 of 3056). false = fixed F as before.
+     */
+    public static final boolean SHOOTER_VOLTAGE_COMPENSATION = true;
+    // Same as TeleOp V2 (2026-11-29): the transmission holds the next ball while the flywheel is
+    // recovering (BOOST) or more than Robot.FEED_OVERSPEED_RPM over target. A 3-ball burst took
+    // ~1.0-1.05 s with this in TeleOp, inside the 1.6 s / 2.0 s feed windows. false = constant feed.
+    // OFF since 2026-12-02 (team request, much heavier flywheel), same as TeleOp V2.
+    public static boolean FEED_WAIT_FOR_FLYWHEEL = false;
+    /**
+     * COLLECT uses TeleOp V2's collecting powers (Robot.INTAKE_COLLECT_POWER / TRANSMISSION_COLLECT_POWER,
+     * then the BALL_SEEN powers once the ball sensor sees a ball) instead of full power (team request
+     * 2026-12-03). false = intake and transmission at full power while collecting, as before.
+     */
+    public static boolean COLLECT_AT_TELEOP_POWERS = true;
+    // Same as TeleOp V2 (2026-11-29): odometry aims the turret; with 2+ tags of the aimed CELL in
+    // view the Limelight centers it on the tag cluster, back to odometry 300 ms after they leave.
+    // false = odometry only (the pre-2026-11-29 AutoPath behavior).
+    public static final boolean VISION_LOCK = true;
     public static final double SHOOT_READY_STABLE_SECONDS = 0.30;
     // Minimum time stopped at a shooting spot before feeding, so the turret settles after the chassis stops.
     public static final double SHOOT_MIN_SPINUP_SECONDS = 0.30;
@@ -37,9 +64,10 @@ public final class BioBuzzAutoConfig {
     public static final double GATE_OPEN_WAIT_SECONDS = 0.25;
     // With the intake always on (AutoPath), the transmission has been packing balls against the
     // closed gate. For the first part of the gate-open wait, run it briefly OUTWARD to take that
-    // load off the gate so the servo can open freely. Set the seconds to 0 to disable.
-    public static final double GATE_RELIEF_SECONDS = 0.10;
-    public static final double GATE_RELIEF_TRANSMISSION_POWER = 0.30;
+    // load off the gate so the servo can open freely. Feeding waits until it ends. Time and power
+    // are shared with TeleOp V2 (Robot.GATE_RELIEF_MS / GATE_RELIEF_POWER); 0 ms disables it.
+    public static final double GATE_RELIEF_SECONDS = Robot.GATE_RELIEF_MS / 1000.0;
+    public static final double GATE_RELIEF_TRANSMISSION_POWER = Robot.GATE_RELIEF_POWER;
     // No fresh aimed tag by this long after a volley starts: shoot at the calibrated-table RPM
     // (latest filtered tag distance, or the 3215 RPM no-tag default) once the flywheel is stable.
     public static final double SHOOT_AIM_GRACE_SECONDS = 2.0;

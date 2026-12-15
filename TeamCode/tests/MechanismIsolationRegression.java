@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.autonomous;
 
+import org.firstinspires.ftc.teamcode.v2.FieldAimV2;
+
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import android.content.SharedPreferences;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -133,15 +135,27 @@ public final class MechanismIsolationRegression {
         BioBuzzAutoMechanisms.RobotHardware intakePort=new BioBuzzAutoMechanisms.RobotHardware(new TestRobot());
         intakePort.robot.initMechanismsOnly(intakeMap,false); intakeMap.expectInitClosed();
         intakePort.control(BioBuzzAutoMechanisms.Kind.COLLECT);
-        check(intakeMap.motors.get("intake").power==-Robot.INTAKE_POWER
-                        && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_INDEX_POWER,
-                "Collecting runs intake AND transmission in the shooting-feed (gamepad 1 RT) direction");
+        check(intakeMap.motors.get("intake").power==-Robot.INTAKE_COLLECT_POWER
+                        && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_COLLECT_POWER,
+                "Collecting runs intake AND transmission in the shooting-feed (gamepad 1 RT) direction, at TeleOp V2's collect powers: "
+                        +intakeMap.motors.get("intake").power+"/"+intakeMap.motors.get("transmission").power);
+        check(Robot.INTAKE_COLLECT_POWER==1.0 && Robot.TRANSMISSION_COLLECT_POWER==0.7
+                        && Robot.INTAKE_BALL_SEEN_POWER==1.0 && Robot.TRANSMISSION_BALL_SEEN_POWER==0.5,
+                "Collect powers: intake 1.0 / transmission 0.7, ball seen 1.0 / 0.5");
         check(intakeMap.motors.get("shooter").power==0 && intakeMap.motors.get("turret").power==0,"Collection cannot run shooter or turret");
         intakePort.robot.ballPresent=true;
         intakePort.control(BioBuzzAutoMechanisms.Kind.COLLECT);
-        check(intakeMap.motors.get("intake").power==-Robot.INTAKE_POWER
-                        && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_INDEX_POWER,
-                "A ball at the feeder sensor does not stop collection; the closed gate holds the stack");
+        check(intakeMap.motors.get("intake").power==-Robot.INTAKE_BALL_SEEN_POWER
+                        && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_BALL_SEEN_POWER,
+                "A ball at the feeder sensor does not stop collection (ball-seen powers); the closed gate holds the stack: "
+                        +intakeMap.motors.get("intake").power+"/"+intakeMap.motors.get("transmission").power);
+        BioBuzzAutoConfig.COLLECT_AT_TELEOP_POWERS=false;
+        try {
+            intakePort.control(BioBuzzAutoMechanisms.Kind.COLLECT);
+            check(intakeMap.motors.get("intake").power==-Robot.INTAKE_POWER
+                            && intakeMap.motors.get("transmission").power==-Robot.TRANSMISSION_INDEX_POWER,
+                    "COLLECT_AT_TELEOP_POWERS=false: collecting at full power as before");
+        } finally { BioBuzzAutoConfig.COLLECT_AT_TELEOP_POWERS=true; }
         check(!intakeMap.lookups.contains("flower"),"Autonomous mechanisms never map the flower lever");
         check(intakePort.robot.gateController.command==Robot.GATE_CLOSED,"Collection uses main's calibrated gate controller");
         intakePort.robot.gateController.closedPosition=.67;
@@ -172,7 +186,10 @@ public final class MechanismIsolationRegression {
         alwaysOnIntake();
         odometryAimGeometry();
         odometryShotQualifies();
+        autoCameraDriftCorrection();
         travellingTurretHoldsGate();
+        autoFeedWaitsForFlywheel();
+        autoVisionLock();
         System.out.println("Passed " + checks + " mechanism initialization/isolation/cleanup checks.");
     }
 
@@ -188,7 +205,7 @@ public final class MechanismIsolationRegression {
         robot.initMechanismsOnly(map,false);
         map.expectInitClosed();
         robot.targetFresh=true; robot.targetVisible=true; robot.targetTx=0;
-        robot.targetDistanceMeters=1.62; robot.ballPresent=true; robot.ballDistanceCm=2;
+        robot.targetDistanceMeters=1.95; robot.ballPresent=true; robot.ballDistanceCm=2;
         return new BioBuzzAutoMechanisms.RobotHardware(robot,clock);
     }
 
@@ -241,14 +258,19 @@ public final class MechanismIsolationRegression {
                 "Feed motors wait the full gate-open time");
         now[0]=opened+GATE_WAIT_NS; tick.run();
         check(port.shootingBurstActive() && map.motors.get("intake").power==intakeReference
-                        && map.motors.get("transmission").power==transmissionReference,
-                "After the gate has opened, both motors start together in RT direction");
+                        && map.motors.get("transmission").power==Math.signum(transmissionReference)*Robot.TRANSMISSION_SHOOT_POWER,
+                "After the gate has opened, both motors start together in RT direction (transmission at the shooting power)");
         map.motors.get("shooter").velocity=ticks(2400);
         now[0]+=500_000_000L; tick.run();
         check(port.robot.gateOpen && port.robot.shotsFired==0 && map.gatePositions.size()==1,
                 "RPM dips and the old pulse duration cannot close the gate or fabricate a shot");
-        check(map.motors.get("intake").power==intakeReference && map.motors.get("transmission").power==transmissionReference,
-                "Both feed motors stay running through RPM dips");
+        // Pause between balls OFF since 2026-12-02 (heavier flywheel): both feed motors keep running.
+        check(!BioBuzzAutoConfig.FEED_WAIT_FOR_FLYWHEEL,"Auto's pause between balls is OFF");
+        check(map.motors.get("intake").power==intakeReference
+                        && map.motors.get("transmission").power==Math.signum(transmissionReference)*Robot.TRANSMISSION_SHOOT_POWER,
+                "Both feed motors keep running through RPM dips (pause off)");
+        map.motors.get("shooter").velocity=ticks(3235);
+        tick.run();
         for(int ball=1;ball<=4;ball++) {
             port.robot.ballPresent=true; tick.run();
             port.robot.ballPresent=false; tick.run();
@@ -258,7 +280,8 @@ public final class MechanismIsolationRegression {
                 check(port.robot.shotsFired==ball,"Repeated empty readings cannot count another ball");
                 check(port.robot.gateOpen && map.gatePositions.size()==1,
                         "Keep the gate open between balls without extra servo commands");
-                check(map.motors.get("intake").power==intakeReference && map.motors.get("transmission").power==transmissionReference,
+                check(map.motors.get("intake").power==intakeReference
+                                && map.motors.get("transmission").power==Math.signum(transmissionReference)*Robot.TRANSMISSION_SHOOT_POWER,
                         "Keep both motors continuously in RT direction between balls");
             }
         }
@@ -275,8 +298,8 @@ public final class MechanismIsolationRegression {
         MapFixture map=new MapFixture();
         long[] now={1_000_000_000L};
         BioBuzzAutoMechanisms.RobotHardware port=shootingPort(map,()->now[0]);
-        double[] distances={1.39,1.52,1.62,1.455,1.57};
-        double[] rpm={3215,3220,3235,3217.5,3227.5};
+        double[] distances={1.43,1.58,1.95,1.455,1.605};
+        double[] rpm={3025,3100,3235,3042.5,3117.5};
         for(int i=0;i<distances.length;i++) {
             port.robot.targetDistanceMeters=distances[i];
             for(int frame=0;frame<BioBuzzAutoConfig.DISTANCE_FILTER_SAMPLES;frame++) {
@@ -288,12 +311,12 @@ public final class MechanismIsolationRegression {
         }
         port.robot.targetDistanceMeters=1.39;
         now[0]+=STEP_NS; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
-        check(Math.abs(port.robot.targetRpm-3227.5)<1e-8,"One outlier distance frame cannot change the calibrated RPM");
-        port.robot.targetDistanceMeters=1.57;
+        check(Math.abs(port.robot.targetRpm-3117.5)<1e-8,"One outlier distance frame cannot change the calibrated RPM");
+        port.robot.targetDistanceMeters=1.605;
         now[0]+=STEP_NS; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         port.robot.targetFresh=false; port.robot.targetDistanceMeters=Double.NaN;
         now[0]+=500_000_000L; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
-        check(Math.abs(port.robot.targetRpm-3227.5)<1e-8,"A brief tag dropout holds the last calibrated distance RPM");
+        check(Math.abs(port.robot.targetRpm-3117.5)<1e-8,"A brief tag dropout holds the last calibrated distance RPM");
         now[0]+=(long)(BioBuzzAutoConfig.DISTANCE_HOLD_SECONDS*1e9); port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         check(port.robot.targetRpm==Robot.TELEOP_DEFAULT_RPM,"A stale distance falls back to TeleOp's no-tag table default");
         port.close();
@@ -350,7 +373,7 @@ public final class MechanismIsolationRegression {
         port.stopOutputs();
         port.robot.rpmTrim=0;
         port.robot.targetDistanceMeters=1.39;
-        map.motors.get("shooter").velocity=ticks(3215);
+        map.motors.get("shooter").velocity=ticks(Robot.rpmForDistance(1.39));
         long restarted=now[0]+STEP_NS;
         now[0]=restarted; shoot.run();
         check(!port.robot.gateOpen,"A new run/volley cannot reuse the previous readiness latch");
@@ -380,8 +403,8 @@ public final class MechanismIsolationRegression {
         mechanisms.update(); volley.done();
         qualifySpeed(port,now,()->{ mechanisms.update(); volley.done(); });
         check(port.robot.gateOpen && map.motors.get("intake").power==-Robot.INTAKE_POWER
-                && map.motors.get("transmission").power==-Robot.TRANSMISSION_INDEX_POWER,
-                "Timed feed starts after speed qualification and the gate wait, in RT direction");
+                && map.motors.get("transmission").power==-Robot.TRANSMISSION_SHOOT_POWER,
+                "Timed feed starts after speed qualification and the gate wait, in RT direction at the shooting power");
         // Keep the feeder reading occupied throughout: four separate ball edges cannot be counted.
         now[0]+=1_999_000_000L; mechanisms.update(); volley.done();
         check(port.robot.gateOpen && port.robot.shotsFired==0,
@@ -406,7 +429,7 @@ public final class MechanismIsolationRegression {
         now[0]+=1_000_000_000L; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         check(!port.robot.gateOpen && map.motors.get("intake").power==0 && map.motors.get("transmission").power==0,
                 "Within the aim grace period, an unaimed shooter waits for the tag");
-        port.robot.targetFresh=true; port.robot.targetDistanceMeters=1.62;
+        port.robot.targetFresh=true; port.robot.targetDistanceMeters=1.95;
         map.motors.get("shooter").velocity=ticks(3235);
         port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         qualifySpeed(port,now,()->port.control(BioBuzzAutoMechanisms.Kind.SHOOT));
@@ -458,7 +481,7 @@ public final class MechanismIsolationRegression {
         port.robot.targetFresh=false; port.robot.targetDistanceMeters=Double.NaN;
         for(int i=0;i<50;i++) { now[0]+=STEP_NS; port.control(BioBuzzAutoMechanisms.Kind.SHOOT); } // One full second.
         check(port.robot.gateOpen && map.motors.get("intake").power==-Robot.INTAKE_POWER
-                        && map.motors.get("transmission").power==-Robot.TRANSMISSION_INDEX_POWER,
+                        && map.motors.get("transmission").power==-Robot.TRANSMISSION_SHOOT_POWER,
                 "Losing the tag mid-burst keeps feeding the short volley instead of aborting the autonomous");
         check(port.robot.targetRpm==3235 && map.gatePositions.size()==1,
                 "Hold the latched calibrated RPM without cycling the gate");
@@ -533,6 +556,48 @@ public final class MechanismIsolationRegression {
         spot2.port.close();
     }
 
+    /** AutoPath: a fresh frame of one CELL's tags corrects the pose used for aim (drift correction). */
+    static void autoCameraDriftCorrection() {
+        double zero=BioBuzzAutoConfig.TURRET_ZERO_DIRECTION_DEG;
+        OdometryRig r=new OdometryRig(59.33+5,124.83,90); // odometry reads 5 in too far +x (drift)
+        r.port.setShooterIdle(true);
+        r.port.control(BioBuzzAutoMechanisms.Kind.NONE);
+        double before=r.port.preAimDeg;
+        // The camera, on the turret at the odometry goal, sees the far CELL's AUDIENCE tags (blue 38)
+        // where they really are: compute the tag offset from the TRUE pose (x = 59.33).
+        double off=org.firstinspires.ftc.teamcode.v2.FieldAimV2.TURRET_OFFSET_FORWARD_IN;
+        double tx=59.33, ty=124.83+off;
+        double[] tag38=FieldGeometry.tagPositionIn(38); // measured tag position (2026-11-28 log)
+        double rel=Math.atan2(tag38[1]-ty,tag38[0]-tx)-Math.PI/2;
+        double turret=r.turretEncoder[0]+zero;
+        double tagCw=-Math.toDegrees(rel)-turret;
+        r.robot.clusterTagId=38;
+        r.robot.clusterTagIds=new int[]{38};
+        r.robot.clusterTxDeg=tagCw/Robot.TURRET_VISION_POWER_SIGN+Robot.TURRET_AIM_OFFSET_DEG;
+        try {
+            java.lang.reflect.Field ts=Robot.class.getDeclaredField("targetFrameTimestamp"); ts.setAccessible(true);
+            java.lang.reflect.Field age=Robot.class.getDeclaredField("targetFrameAgeMs"); age.setAccessible(true);
+            for (int i=0;i<20;i++) {
+                ts.setDouble(r.robot,1000+i); age.setDouble(r.robot,40);
+                r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE);
+            }
+        } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        check(r.port.camera.fixes>0,"Fresh frames of one CELL's tags produce camera fixes in AutoPath");
+        double corrected=r.port.camera.x(59.33+5);
+        check(Math.abs(corrected-59.33)<Math.abs(5)-1,"The camera fix moves the aim pose back toward the true x ("+corrected+")");
+        check(Math.abs(r.port.preAimDeg-before)>0.5,"...and the turret goal changes accordingly");
+        // Tags in view: RPM from the Limelight distance (the measure the RPM table was recorded with).
+        r.robot.targetFresh=true; r.robot.targetDistanceMeters=1.52;
+        for (int i=0;i<6;i++) { r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE); }
+        check(Math.abs(r.robot.targetRpm-Robot.rpmForDistance(1.52))<1e-6,
+                "With tags in view the RPM comes from the camera distance ("+r.robot.targetRpm+")");
+        r.robot.targetFresh=false; r.robot.targetDistanceMeters=Double.NaN;
+        BioBuzzAutoMechanisms logged=new BioBuzzAutoMechanisms(r.port);
+        check(logged.logRow().split(",",-1).length==BioBuzzAutoMechanisms.LOG_HEADER.split(",",-1).length,
+                "Run-log rows still have one value per header column (camera columns added)");
+        r.port.close();
+    }
+
     /** No camera: a volley fires once the flywheel is steady and the turret is on the odometry goal. */
     static void odometryShotQualifies() {
         double zero=BioBuzzAutoConfig.TURRET_ZERO_DIRECTION_DEG;
@@ -559,6 +624,110 @@ public final class MechanismIsolationRegression {
             }
             r.port.close();
         }
+    }
+
+    /** Same as TeleOp V2 (2026-11-29): the shooting feed holds the next ball while the flywheel recovers. */
+    static void autoFeedWaitsForFlywheel() {
+        // Off by default since 2026-12-02; the pause still works when switched back on.
+        BioBuzzAutoConfig.FEED_WAIT_FOR_FLYWHEEL=true;
+        try { autoFeedWaitsForFlywheelOn(); } finally { BioBuzzAutoConfig.FEED_WAIT_FOR_FLYWHEEL=false; }
+    }
+
+    static void autoFeedWaitsForFlywheelOn() {
+        MapFixture map=new MapFixture();
+        long[] now={1_000_000_000L};
+        BioBuzzAutoMechanisms.RobotHardware port=shootingPort(map,()->now[0]);
+        Runnable tick=()->port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
+        tick.run();
+        double target=port.robot.targetRpm+port.robot.rpmTrim;
+        map.motors.get("shooter").velocity=ticks(target);
+        qualifySpeed(port,now,tick);
+        double shootPower=-Math.signum(Robot.TRANSMISSION_INDEX_POWER)*Robot.TRANSMISSION_SHOOT_POWER;
+        now[0]+=STEP_NS; tick.run();
+        check(Math.abs(map.motors.get("transmission").power-shootPower)<1e-9,
+                "At target the burst feeds at the 0.70 shooting power ("+map.motors.get("transmission").power+")");
+        map.motors.get("shooter").velocity=ticks(target-300); // A ball just left: the flywheel dipped.
+        now[0]+=STEP_NS; tick.run();
+        check(port.robot.shooterFeedBoost && map.motors.get("transmission").power==0,
+                "Recovering (BOOST) holds the next ball");
+        check(port.logRow().contains(",1,"),"The run log marks the feed wait: "+port.logRow());
+        check(map.motors.get("intake").power!=0,"The intake keeps running while the transmission waits");
+        map.motors.get("shooter").velocity=ticks(target);
+        now[0]+=STEP_NS; tick.run();
+        check(Math.abs(map.motors.get("transmission").power-shootPower)<1e-9,"Back at target the feed resumes");
+        map.motors.get("shooter").velocity=ticks(target+Robot.FEED_OVERSPEED_RPM+40);
+        now[0]+=STEP_NS; tick.run();
+        check(map.motors.get("transmission").power==0,"Overshooting the target holds the next ball too");
+        map.motors.get("shooter").velocity=ticks(target+Robot.FEED_OVERSPEED_RPM-30);
+        now[0]+=STEP_NS; tick.run();
+        check(Math.abs(map.motors.get("transmission").power-shootPower)<1e-9,"A small overshoot still feeds");
+        port.close();
+    }
+
+    /** Same as TeleOp V2 (2026-11-29): 2+ tags of the aimed CELL lock the turret on the cluster center. */
+    static void autoVisionLock() {
+        check(BioBuzzAutoConfig.VISION_LOCK,"AutoPath vision lock is on");
+        OdometryRig r=new OdometryRig(54.6728,BioBuzzAutoConfig.ROBOT_LENGTH_IN/2,270); // AutoPath START
+        r.port.setShooterIdle(true);
+        r.port.control(BioBuzzAutoMechanisms.Kind.NONE);
+        double odometryGoal=r.port.preAimDeg;
+        check(r.port.logRow().contains("ODOMETRY"),"No tags: odometry aims ("+r.port.logRow()+")");
+        r.turretEncoder[0]=odometryGoal; // The turret has reached the odometry goal.
+        for (int i=0;i<5;i++) { r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE); }
+        try {
+            java.lang.reflect.Field ts=Robot.class.getDeclaredField("targetFrameTimestamp"); ts.setAccessible(true);
+            java.lang.reflect.Field age=Robot.class.getDeclaredField("targetFrameAgeMs"); age.setAccessible(true);
+            // The START-side CELL (42-45) seen 4 deg right of where the turret points.
+            double shift=4;
+            double[] fraction={1.0,0.42,-0.42,-1.0};
+            double centerTx=Robot.TURRET_AIM_OFFSET_DEG+shift/Robot.TURRET_VISION_POWER_SIGN;
+            r.robot.clusterTxDeg=Double.NaN; // No camera pose fix here: only the lock moves the goal.
+            r.robot.clusterTagId=42;
+            r.robot.clusterTagIds=new int[]{42,43,44,45};
+            r.robot.clusterTagTx=new double[4];
+            for (int i=0;i<4;i++) r.robot.clusterTagTx[i]=centerTx+5*fraction[i];
+            r.robot.targetFresh=true; r.robot.targetDistanceMeters=1.55;
+            for (int i=0;i<5;i++) {
+                ts.setDouble(r.robot,2000+i); age.setDouble(r.robot,30);
+                r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE);
+            }
+            check(r.port.logRow().contains("VISION LOCK"),"2+ aimed-CELL tags: the Limelight takes over ("+r.port.logRow()+")");
+            check(Math.abs(r.port.preAimDeg-odometryGoal-shift)<1.0,
+                    "The lock turns the goal onto the cluster center ("+(r.port.preAimDeg-odometryGoal)+" deg, want "+shift+")");
+            BioBuzzAutoMechanisms logged=new BioBuzzAutoMechanisms(r.port);
+            check(logged.logRow().split(",",-1).length==BioBuzzAutoMechanisms.LOG_HEADER.split(",",-1).length,
+                    "Run-log rows still have one value per header column (vision lock columns added)");
+            // Tags gone with the robot standing still: the camera aim is held (no swing mid-volley).
+            double lockedGoal=r.port.preAimDeg;
+            r.robot.targetFresh=false; r.robot.clusterTagId=-1; r.robot.clusterTagIds=new int[0]; r.robot.clusterTagTx=new double[0];
+            for (int i=0;i<25;i++) { r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE); }
+            check(r.port.logRow().contains("VISION LOCK HELD") && Math.abs(r.port.preAimDeg-lockedGoal)<0.5,
+                    "Tags out of view, robot still: the locked goal is held ("+r.port.logRow()+")");
+            // Without the hold: back to the odometry goal after the 300 ms hold time.
+            FieldAimV2.VISION_LOCK_HOLD_WHILE_STILL=false;
+            try {
+                for (int i=0;i<3;i++) { r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE); }
+                check(r.port.logRow().contains("ODOMETRY") && Math.abs(r.port.preAimDeg-odometryGoal)<0.5,
+                        "Tags out of view (hold off): back to the odometry goal ("+r.port.logRow()+")");
+            } finally { FieldAimV2.VISION_LOCK_HOLD_WHILE_STILL=true; }
+            // One tag cannot place the center: odometry keeps control.
+            r.robot.targetFresh=true; r.robot.clusterTagId=45; r.robot.clusterTagIds=new int[]{45};
+            r.robot.clusterTagTx=new double[]{centerTx-5};
+            for (int i=0;i<5;i++) {
+                ts.setDouble(r.robot,3000+i); age.setDouble(r.robot,30);
+                r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE);
+            }
+            check(r.port.logRow().contains("ODOMETRY"),"A single tag never takes over the turret");
+            // The OTHER CELL's tags (far, 38-41) never steer a turret aimed at the START-side CELL.
+            r.robot.clusterTagId=38; r.robot.clusterTagIds=new int[]{38,39};
+            r.robot.clusterTagTx=new double[]{centerTx+5,centerTx+2.1};
+            for (int i=0;i<5;i++) {
+                ts.setDouble(r.robot,4000+i); age.setDouble(r.robot,30);
+                r.now[0]+=STEP_NS; r.port.control(BioBuzzAutoMechanisms.Kind.NONE);
+            }
+            check(r.port.logRow().contains("ODOMETRY"),"Tags of the other CELL never take over the turret");
+        } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        r.port.close();
     }
 
     /** The 2nd volley fired at the 2 s aim grace while the turret was still turning toward the HIVE. */
@@ -618,8 +787,9 @@ public final class MechanismIsolationRegression {
         check(port.robot.gateOpen && map.motors.get("intake").power==in && map.motors.get("transmission").power==0,
                 "After the back-off, the transmission waits for the gate to finish opening");
         now[0]=opened+GATE_WAIT_NS; tick.run();
-        check(port.shootingBurstActive() && map.motors.get("intake").power==in && map.motors.get("transmission").power==tx,
-                "Once the gate is open, both feed the shot inward");
+        check(port.shootingBurstActive() && map.motors.get("intake").power==in
+                        && map.motors.get("transmission").power==Math.signum(tx)*Robot.TRANSMISSION_SHOOT_POWER,
+                "Once the gate is open, both feed the shot inward (transmission at the slower shooting power)");
         long burstEnd=now[0]+Math.round(BioBuzzAutoConfig.SHOOT_BURST_SECONDS*1e9);
         now[0]=burstEnd; tick.run();
         check(!port.robot.gateOpen && map.motors.get("intake").power==in && map.motors.get("transmission").power==0,
@@ -632,8 +802,10 @@ public final class MechanismIsolationRegression {
         volley.end(com.pedropathing.ivy.behaviors.EndCondition.NATURALLY);
         check(map.motors.get("intake").power==in,"Ending the volley command does not stop the always-on intake");
         mechanisms.manualIntake(true); mechanisms.update();
-        check(map.motors.get("intake").power==in && map.motors.get("transmission").power==tx,
-                "A pickup (COLLECT) runs the transmission too");
+        check(map.motors.get("intake").power==-Robot.INTAKE_BALL_SEEN_POWER
+                        && map.motors.get("transmission").power==-Robot.TRANSMISSION_BALL_SEEN_POWER,
+                "A pickup (COLLECT) runs the transmission too, at the ball-seen powers (the sensor still sees a ball): "
+                        +map.motors.get("intake").power+"/"+map.motors.get("transmission").power);
         mechanisms.manualIntake(false); mechanisms.update();
         check(map.motors.get("intake").power==in && map.motors.get("transmission").power==0,
                 "Ending the pickup turns the transmission off again; the roller stays on");
@@ -658,7 +830,7 @@ public final class MechanismIsolationRegression {
         check(!port.robot.gateOpen,"Armed continuous feeding does not skip volley 2's normal spin-up gate");
         map.motors.get("shooter").velocity=ticks(3235);
         openGate(port,now,tick);
-        double volleyVelocity=map.motors.get("shooter").commandedVelocity;
+        double volleyTarget=port.robot.targetRpm+port.robot.rpmTrim;
         qualifySpeed(port,now,tick);
         double intakeFeed=map.motors.get("intake").power, transmissionFeed=map.motors.get("transmission").power;
         check(intakeFeed!=0 && transmissionFeed!=0,"Volley 2 feeds with both motors");
@@ -671,14 +843,14 @@ public final class MechanismIsolationRegression {
                 "After volley 2 the gate stays OPEN (no close command)");
         check(map.motors.get("intake").power==intakeFeed && map.motors.get("transmission").power==transmissionFeed,
                 "Intake and transmission keep feeding after volley 2");
-        check(Math.abs(map.motors.get("shooter").commandedVelocity-volleyVelocity)<1e-6,
+        check(Math.abs(port.robot.targetRpm+port.robot.rpmTrim-volleyTarget)<1e-6,
                 "Path 6: the flywheel holds volley 2's RPM");
         port.robot.targetDistanceMeters=3.0; now[0]+=STEP_NS; mechanisms.update();
-        check(Math.abs(map.motors.get("shooter").commandedVelocity-volleyVelocity)<1e-6,
+        check(Math.abs(port.robot.targetRpm+port.robot.rpmTrim-volleyTarget)<1e-6,
                 "A new distance reading does not change the held RPM");
         mechanisms.continuousFeedRpm(3180);
         now[0]+=STEP_NS; mechanisms.update();
-        check(Math.abs(map.motors.get("shooter").commandedVelocity-ticks(3180+port.robot.rpmTrim))<1e-6,
+        check(Math.abs(port.robot.targetRpm-3180)<1e-6,
                 "Path 7 onward: the flywheel runs at a fixed 3180 RPM");
         check(port.robot.gateOpen && map.motors.get("intake").power==intakeFeed
                         && map.motors.get("transmission").power==transmissionFeed,

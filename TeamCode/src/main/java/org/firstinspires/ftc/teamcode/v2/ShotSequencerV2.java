@@ -15,10 +15,11 @@ import org.firstinspires.ftc.teamcode.Robot;
  * pulse on opening so the gate servo is not fighting a packed stack.
  */
 public final class ShotSequencerV2 {
-    // Same values as BioBuzzAutoConfig's GATE_OPEN_WAIT / GATE_RELIEF settings.
+    // Same value as BioBuzzAutoConfig.GATE_OPEN_WAIT_SECONDS.
     public static double GATE_OPEN_WAIT_MS = 250;
-    public static double RELIEF_MS = 100;
-    public static double RELIEF_TRANSMISSION_POWER = 0.30;
+    /** Reversal when the gate opens (Robot.GATE_RELIEF_*); TeleOp V2 changes these live on gamepad 2. */
+    public double reliefMs = Robot.GATE_RELIEF_MS;
+    public double reliefPower = Robot.GATE_RELIEF_POWER;
     /** The flywheel must stay inside the tight window this long before the gate opens. */
     public static double READY_STABLE_MS = 150;
     public static double READY_MAX_SAMPLE_GAP_MS = 150;
@@ -85,9 +86,9 @@ public final class ShotSequencerV2 {
             gateOpen = manualGateOpen;
             trackGate(nowMs);
             double sinceOpen = gateOpen ? nowMs - gateCommandedOpenMs : Double.POSITIVE_INFINITY;
-            intakePower = driverIntake;
-            if (gateOpen && sinceOpen < RELIEF_MS) {
-                transmissionPower = -Math.signum(INWARD_TRANSMISSION) * RELIEF_TRANSMISSION_POWER;
+            intakePower = intakeWhileGateOpens(driverIntake, sinceOpen);
+            if (gateOpen && sinceOpen < reliefMs) {
+                transmissionPower = -Math.signum(INWARD_TRANSMISSION) * reliefPower;
             } else if (driverIntake < 0) {
                 // Never push balls into a gate that is still moving.
                 transmissionPower = gateOpen && sinceOpen < GATE_OPEN_WAIT_MS ? 0 : INWARD_TRANSMISSION;
@@ -110,7 +111,8 @@ public final class ShotSequencerV2 {
         gateOpen = phase != Phase.SPINUP;
         trackGate(nowMs);
         double sinceOpen = gateOpen ? nowMs - gateCommandedOpenMs : 0;
-        if (phase == Phase.GATE_OPENING && sinceOpen >= GATE_OPEN_WAIT_MS) phase = Phase.FEEDING;
+        // Feed only once the gate is open AND the reversal has finished.
+        if (phase == Phase.GATE_OPENING && sinceOpen >= Math.max(GATE_OPEN_WAIT_MS, reliefMs)) phase = Phase.FEEDING;
 
         switch (phase) {
             case SPINUP:
@@ -119,9 +121,9 @@ public final class ShotSequencerV2 {
                 transmissionPower = driverIntake < 0 ? INWARD_TRANSMISSION : 0;
                 break;
             case GATE_OPENING:
-                intakePower = driverIntake < 0 ? INWARD_INTAKE : 0;
-                transmissionPower = sinceOpen < RELIEF_MS
-                        ? -Math.signum(INWARD_TRANSMISSION) * RELIEF_TRANSMISSION_POWER : 0;
+                intakePower = intakeWhileGateOpens(driverIntake < 0 ? INWARD_INTAKE : 0, sinceOpen);
+                transmissionPower = sinceOpen < reliefMs
+                        ? -Math.signum(INWARD_TRANSMISSION) * reliefPower : 0;
                 break;
             default:
                 waitingFor = "";
@@ -129,6 +131,20 @@ public final class ShotSequencerV2 {
                 transmissionPower = INWARD_TRANSMISSION;
         }
     }
+
+    /**
+     * Intake inward only once the reversal is over and the gate is open (2026-12-05 shot logs): before,
+     * the intake pushed at full power while the transmission reversed at 1.00 and then sat still for the
+     * gate, squeezing balls at the hand-off and stalling the intake. Outward (eject) is never held.
+     */
+    double intakeWhileGateOpens(double intake, double sinceOpenMs) {
+        if (HOLD_INTAKE_WHILE_GATE_OPENS && intake < 0 && sinceOpenMs < Math.max(GATE_OPEN_WAIT_MS, reliefMs)) {
+            return 0;
+        }
+        return intake;
+    }
+
+    public static boolean HOLD_INTAKE_WHILE_GATE_OPENS = true;
 
     private void trackGate(double nowMs) {
         if (gateOpen && !lastGateOpen) gateCommandedOpenMs = nowMs;

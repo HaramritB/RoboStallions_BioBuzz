@@ -82,6 +82,7 @@ public final class RobotControlsRegression {
                     switch (method.getName()) {
                         case "setPower": power = (double) args[0]; return null;
                         case "setVelocity": velocity = (double) args[0]; return null;
+                        case "setMode": return null;
                         case "getPower": return power;
                         case "getVelocity": return velocity;
                         case "getCurrentPosition": return ticks;
@@ -90,7 +91,40 @@ public final class RobotControlsRegression {
                 });
     }
 
+    /** Auto's battery-scaled F (2026-12-05): same rule as TeleOp V2, written to the hub only on real changes. */
+    static void shooterVoltageCompensation() {
+        double[] f = {Double.NaN}; int[] writes = {0}; double[] volts = {12.0};
+        DcMotorEx shooter = (DcMotorEx) Proxy.newProxyInstance(DcMotorEx.class.getClassLoader(),
+                new Class<?>[]{DcMotorEx.class}, (proxy, method, a) -> {
+                    if (method.getName().equals("setVelocityPIDFCoefficients")) { f[0] = (double) a[3]; writes[0]++; return null; }
+                    throw new AssertionError("Unexpected shooter call: " + method.getName());
+                });
+        com.qualcomm.robotcore.hardware.VoltageSensor sensor = (com.qualcomm.robotcore.hardware.VoltageSensor)
+                Proxy.newProxyInstance(DcMotorEx.class.getClassLoader(),
+                new Class<?>[]{com.qualcomm.robotcore.hardware.VoltageSensor.class}, (proxy, method, a) -> {
+                    if (method.getName().equals("getVoltage")) return volts[0];
+                    throw new AssertionError("Unexpected voltage sensor call: " + method.getName());
+                });
+        Robot r = new Robot();
+        r.shooter = shooter;
+        r.compensateShooterForVoltage(0);
+        check(writes[0] == 0, "No voltage sensors: F is left alone");
+        r.useVoltageSensors(java.util.Collections.singletonList(sensor));
+        r.compensateShooterForVoltage(0);
+        near(f[0], Robot.compensatedShooterF(Robot.SHOOTER_F, 12.0), "12 V: hub F scaled up from the 13.3 V reference");
+        check(f[0] > Robot.SHOOTER_F && r.shooterHubF == f[0], "Lower battery = larger F (software hold uses it too)");
+        volts[0] = 10.0;
+        r.compensateShooterForVoltage(100_000_000L);
+        check(writes[0] == 1, "Voltage is re-read only every 0.5 s");
+        r.compensateShooterForVoltage(600_000_000L);
+        near(f[0], Robot.compensatedShooterF(Robot.SHOOTER_F, 10.0), "Sag to 10 V: F follows");
+        volts[0] = 10.05;
+        r.compensateShooterForVoltage(1_200_000_000L);
+        check(writes[0] == 2, "A tiny voltage change does not rewrite the hub F");
+    }
+
     public static void main(String[] args) {
+        shooterVoltageCompensation();
         Gate gate = new Gate();
         Settings defaults = new Settings();
         Robot.GateController builtIn = new Robot.GateController(gate.servo, defaults.prefs);
@@ -215,8 +249,18 @@ public final class RobotControlsRegression {
         near(transmission.power, 0, "LT with a ball present is unchanged (it already stopped there)");
         robot.updateManualFeeder(true, -Robot.INTAKE_POWER); // X opens the gate: shooting
         check(robot.gateOpen, "X opened the gate");
-        near(transmission.power, -Robot.TRANSMISSION_INDEX_POWER, "With the gate open, RT keeps feeding even with a ball present");
+        near(transmission.power, -Robot.TRANSMISSION_SHOOT_POWER, "With the gate open, RT keeps feeding (at the shooting power) even with a ball present");
         robot.updateManualFeeder(true, 0); // close again
+
+        // Ball hold removed (2026-12-05): RT/LT released, gate closed, ball seen -> intake OFF.
+        check(!robot.gateOpen, "Gate closed for the no-ball-hold check");
+        robot.ballPresent = true;
+        robot.updateManualFeeder(false, 0);
+        near(intake.power, 0, "Original TeleOp: idle with a ball leaves the intake off (no 0.15 hold)");
+        near(transmission.power, 0, "...and the transmission stays off");
+        robot.ballPresent = false;
+        robot.updateManualFeeder(false, 0);
+        near(intake.power, 0, "No ball: the intake stops");
 
         check(restored.forgetCalibration(), "Clear calibration persistently");
         check(!restored.calibrated(), "Clear disables gate control immediately");
@@ -264,8 +308,8 @@ public final class RobotControlsRegression {
                 "Red must stay above the manufacturer's OFF boundary");
         indicatorRobot.led = null;
         indicatorRobot.updateLed();
-        for (double[] point : new double[][]{{1.39, 3215}, {1.52, 3220}, {1.62, 3235},
-                {1.455, 3217.5}, {1.57, 3227.5}, {0.5, 3215}, {3.0, 3235}}) {
+        for (double[] point : new double[][]{{1.43, 3025}, {1.53, 3080}, {1.58, 3100}, {1.66, 3155}, {1.95, 3235},
+                {1.455, 3042.5}, {1.605, 3117.5}, {1.775, 3175}, {0.5, 3025}, {3.0, 3235}}) {
             near(Robot.rpmForDistance(point[0]), point[1], "Distance calibration/interpolation/clamp");
         }
         for (double invalid : new double[]{Double.NaN, Double.POSITIVE_INFINITY,
@@ -279,11 +323,49 @@ public final class RobotControlsRegression {
         distanceRobot.gateOpen = true;
         distanceRobot.ballColor = Robot.BallColor.BLUE;
         distanceRobot.targetFresh = true;
-        distanceRobot.targetDistanceMeters = 1.62;
+        distanceRobot.targetDistanceMeters = 1.95;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
         near(distanceRobot.targetRpm, 3235, "TeleOp uses distance even with an open gate and colored ball");
-        near(distanceShooter.velocity, 3235 * Robot.SHOOTER_TICKS_PER_REV / 60,
-                "Distance target reaches the motor velocity command");
+        near(distanceShooter.power, 1.0,
+                "Gate open and the flywheel far below target: the feeding controller drives full power");
+        check(distanceRobot.shooterFeedBoost && distanceRobot.shooterSoftwareControl, "Feeding boost is active");
+
+        // Feeding controller: thresholds sit above the ~43 RPM encoder step (enter 120 low, exit 60).
+        double tps = Robot.SHOOTER_TICKS_PER_REV / 60;
+        near(Robot.FEED_BOOST_ENTER_RPM, 120, "Boost enters 120 RPM low (more than two velocity steps)");
+        near(Robot.FEED_BOOST_EXIT_RPM, 60, "Boost exits within 60 RPM");
+        check(Robot.FEED_BOOST_EXIT_RPM > Robot.SHOOTER_RPM_STEP, "Exit threshold is above one velocity step");
+        distanceShooter.velocity = (3235 - 80) * tps; // 80 RPM low: still boosting (exits within 60)
+        distanceRobot.updateShooter(3235);
+        near(distanceShooter.power, 1.0, "Boost holds until the flywheel is within FEED_BOOST_EXIT_RPM");
+        distanceShooter.velocity = (3235 - 43) * tps; // one velocity step low: back to the F+P hold
+        distanceRobot.updateShooter(3235);
+        check(!distanceRobot.shooterFeedBoost, "Boost ends within FEED_BOOST_EXIT_RPM of target");
+        double hold = (Robot.SHOOTER_F * 3235 * tps + Robot.SHOOTER_P * 43 * tps) / 32767.0;
+        near(distanceShooter.power, hold, "The hold is the hub PIDF law (F*target + P*error) in software");
+        check(hold > 0.6 && hold < 0.8, "Hold power is about the feedforward plus a little P");
+        distanceShooter.velocity = (3235 - 86) * tps; // two velocity steps of jitter: no false boost
+        distanceRobot.updateShooter(3235);
+        check(!distanceRobot.shooterFeedBoost && distanceShooter.power < 1.0, "Reading jitter at target never triggers full power");
+        distanceShooter.velocity = (3235 - 300) * tps; // a ball just left: 300 RPM low
+        distanceRobot.updateShooter(3235);
+        check(distanceRobot.shooterFeedBoost && distanceShooter.power == 1.0, "A ball's RPM dip triggers full-power recovery");
+        distanceShooter.velocity = (3235 + 40) * tps; // overshoot after recovery
+        distanceRobot.updateShooter(3235);
+        check(!distanceRobot.shooterFeedBoost && distanceShooter.power < (Robot.SHOOTER_F * 3235 * tps) / 32767.0,
+                "Above target the hold power drops below the feedforward (P term negative)");
+
+        // Shooting feed: constant slower transmission power with the gate open, never stopped.
+        near(Robot.TRANSMISSION_SHOOT_POWER, 0.70, "Shooting feed power defaults to 0.70");
+        near(Robot.shootingFeedTransmission(-1, true), -Robot.TRANSMISSION_SHOOT_POWER, "Feeding through the open gate runs at the shooting power");
+        near(Robot.shootingFeedTransmission(-1, false), -1, "Gate closed (collecting) keeps full power");
+        near(Robot.shootingFeedTransmission(0.3, false), 0.3, "Backing balls off is unchanged");
+        near(Robot.shootingFeedTransmission(0, true), 0, "A stopped transmission is not started");
+        distanceRobot.gateOpen = false; // gate closed: back to the hub velocity PIDF
+        distanceShooter.velocity = 0;
+        distanceRobot.updateShooter(3235);
+        check(!distanceRobot.shooterSoftwareControl && !distanceRobot.shooterFeedBoost, "Gate closed returns to the hub PIDF");
+        near(distanceShooter.velocity, 3235 * tps, "Gate closed: the target reaches the hub velocity command");
         check(distanceRobot.shooterAtSpeed(), "Readiness uses the same distance target as the motor");
         distanceRobot.targetFresh = false;
         distanceRobot.targetVisible = true;
@@ -297,18 +379,18 @@ public final class RobotControlsRegression {
         distanceRobot.targetDistanceMeters = 1.52;
         distanceRobot.rpmTrim = 50;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
-        near(distanceShooter.velocity, 3270 * Robot.SHOOTER_TICKS_PER_REV / 60,
+        near(distanceShooter.velocity, (Robot.rpmForDistance(1.52) + 50) * Robot.SHOOTER_TICKS_PER_REV / 60,
                 "Manual trim remains an offset to distance RPM");
         distanceRobot.shooterOn = false;
         distanceShooter.power = 1;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
         near(distanceShooter.power, 0, "Automatic distance targets do not turn the shooter on");
         distanceRobot.updateShooter();
-        near(distanceRobot.targetRpm, 3220,
+        near(distanceRobot.targetRpm, Robot.rpmForDistance(1.52),
                 "No-argument shooting also uses the distance table rather than old color presets");
         double[] presets = Robot.shooterCalibrationRpms();
         presets[0] = 9999;
-        near(Robot.rpmForDistance(1.39), 3215, "Changing a test preset copy cannot corrupt the shared table");
+        near(Robot.rpmForDistance(1.39), 3025, "Changing a test preset copy cannot corrupt the shared table");
         System.out.println("Passed " + checks + " gate/robot control regression checks.");
     }
 }

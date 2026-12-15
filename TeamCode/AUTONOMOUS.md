@@ -25,8 +25,8 @@ camera corrects the pose estimate (Meta^Infinity blends camera fixes into x/y wi
 keeps the offset; RevAmped's Kalman filter uses the bearing to a landmark, which suits a turret camera).
 `CameraPoseCorrector` keeps a correction (dx, dy, dHeading) on top of the raw odometry. Each fresh
 frame of one CELL's tag cluster, taken while the chassis and turret are slow, gives the bearing to that
-CELL (turret angle + tag offset); only the bearing is used (no camera distance). AUDIENCE clusters
-(blue 38-41, red 34-37) are the far CELL, SCORING clusters (blue 42-45, red 30-33) the START-side CELL
+CELL (turret angle + tag offset); only the bearing is used (no camera distance). The low-id clusters
+(blue 38-41, red 30-33) are the far CELL, the high-id clusters (blue 42-45, red 34-37) the START-side CELL (red fixed 2026-12-06 from the match logs: it was swapped, so on red the vision lock never engaged and camera fixes pulled odometry off)
 (audience at the far wall). Frames more than 12 deg off the corrected pose are rejected; the correction
 stays when tags leave view; a re-localize clears it. It runs in TeleOp V2 and AutoPath (aim and shot
 distance only; Pedro's path following is untouched). Telemetry: `Camera fix` (V2) or the
@@ -429,6 +429,16 @@ Fresh Pinpoint READY and finite pose/velocity are checked before navigation outp
 heading, settled motion, unexpected path replacement, cancellation, and timeouts prevent
 subsequent movements after failure. Stop clears follower state, writes zero drivetrain
 power, and cancels scheduler commands before reset.
+
+## Park Auto (far corner)
+
+**Park Auto (far corner)** (team request 2026-12-06) only parks. Set the robot pressed square into the
+far-wall corner on the parking-zone side, facing the far wall (the re-localize corner, (8.83, 132.67) at
+90 deg), with the turret pointed straight backward. At START it drives straight back at route speed to
+AutoPath's park spot (9.91, 114.85) in the far half of the parking zone, heading held at 90 deg, and holds
+still. Drive only: no mechanisms. Like AutoPath it writes its pose into the Pinpoint (which no TeleOp
+resets) and carries the turret zero, so every TeleOp starts from where it parked. Visualizer file:
+`TeamCode/BioBuzz_ParkAuto.pp`.
 
 ## Direct route: AutoPath
 

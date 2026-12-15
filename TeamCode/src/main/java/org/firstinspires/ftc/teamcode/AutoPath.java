@@ -133,7 +133,7 @@ public class AutoPath extends LinearOpMode {
     // Path 14 parks from wherever volley 3 left the robot at the FLOWER (path 13 removed 2026-12-06).
     // Team-tweaked 2026-12-05: path 14 ends at (9.91, 114.85) (was (9.2179, 122.5973)).
     private static final Pose PATH14_CONTROL = POSES.of(47.1078, 90.981, 0);
-    private static final Pose POINT_14 = POSES.of(9.91, 114.85, 90); // Park
+    static final Pose POINT_14 = POSES.of(9.91, 114.85, 90); // Park (also Park Auto's end)
     /** Where the visualizer route's FLOWER shuffle ends (path 14's start in the route file). */
     private static final Pose SHUFFLE_END = POSES.of(47.0358, 138.5585, 90);
 
@@ -497,7 +497,7 @@ public class AutoPath extends LinearOpMode {
         }
     }
 
-    private static Path atRouteSpeed(Path path) {
+    static Path atRouteSpeed(Path path) {
         return path.with(Constants.foresightConfig.maxPathSpeed.at(SPEED_FRACTION));
     }
 
@@ -514,7 +514,7 @@ public class AutoPath extends LinearOpMode {
         }).setDone(() -> clock.getAsLong() - started[0] >= durationNs);
     }
 
-    private static void stopDrive(Follower follower) {
+    static void stopDrive(Follower follower) {
         try {
             follower.stop();
         } finally {

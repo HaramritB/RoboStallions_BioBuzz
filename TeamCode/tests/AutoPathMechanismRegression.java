@@ -156,6 +156,24 @@ public final class AutoPathMechanismRegression {
         }
     }
     static final double SPEED=AutoPath.SPEED_FRACTION;
+    /** Park Auto (2026-12-06): the flower is held OFF, even if something deploys it or the hub drops PWM. */
+    static void parkAutoFlowerOff() {
+        Lever lever=new Lever();
+        FlowerLever flower=new FlowerLever(lever.servo);
+        flower.setDeployed(false);
+        check(lever.position==FlowerLever.RETRACTED_POSITION,"Park Auto: flower OFF at INIT");
+        flower.setDeployed(true);
+        ParkAuto.holdOff(flower);
+        check(lever.position==FlowerLever.RETRACTED_POSITION && !flower.deployed(),"Park Auto: a deployed flower is put back OFF");
+        lever.pwm=false; int before=lever.commands.size();
+        ParkAuto.holdOff(flower);
+        check(lever.pwm && lever.commands.size()==before+1 && lever.position==FlowerLever.RETRACTED_POSITION,
+                "Park Auto: dropped PWM is restored with the OFF position");
+        ParkAuto.holdOff(null); // No flower configured: parking continues.
+        check(!lever.commands.contains(FlowerLever.DEPLOYED_POSITION) || lever.commands.lastIndexOf(FlowerLever.RETRACTED_POSITION)
+                > lever.commands.lastIndexOf(FlowerLever.DEPLOYED_POSITION),"Park Auto: OFF is always the last command");
+    }
+
     static void checkSpeed(double fraction,String message) {
         boolean slow=fraction!=SPEED;
         check(Constants.foresightConfig.maxPathSpeed.get()==fraction
@@ -176,6 +194,7 @@ public final class AutoPathMechanismRegression {
         stopAtFlower(true);
         lateParks();
         cleanShotCancellation();
+        parkAutoFlowerOff();
         System.out.println("Passed "+checks+" AutoPath shooting/intake integration checks.");
     }
     static void fullRoute(boolean stalled) {

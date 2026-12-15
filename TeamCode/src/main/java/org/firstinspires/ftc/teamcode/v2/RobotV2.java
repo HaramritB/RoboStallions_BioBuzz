@@ -75,6 +75,13 @@ public final class RobotV2 {
      */
     public static double RELOCALIZE_MAX_ERROR_IN = 36.0;
     public static double RELOCALIZE_MAX_SPEED_IN_S = 3.0;
+    /**
+     * 2026-12-06: when odometry has drifted so far that the 36 in check refuses (the red tag mix-up
+     * pulled the pose 40+ in off, so re-localizing never worked in either red match), a SECOND click
+     * within this long re-localizes anyway. The heading and stopped checks still apply.
+     */
+    public static double RELOCALIZE_CONFIRM_MS = 2000;
+    private double relocalizeDistanceRefusedMs = Double.NEGATIVE_INFINITY;
     /** True in TeleOp: aim from odometry at the fixed HIVE position, never from the camera. */
     public boolean odometryAim;
     public String relocalizeStatus = "not used";
@@ -212,31 +219,59 @@ public final class RobotV2 {
         return FieldGeometry.parkCornerPose(); // Same corner for both alliances, always facing the far wall.
     }
 
-    /** Right stick click: reset the Pinpoint pose to the park corner, if plausibly there and stopped. */
+    /**
+     * Why a re-localize click is refused, or null to accept it. Checked in order: facing the far wall,
+     * stopped, then near the corner unless {@code confirmed} (second click within RELOCALIZE_CONFIRM_MS).
+     */
+    public static String relocalizeRefusal(double errorIn, double headingErrorDeg, double speedInS, boolean confirmed) {
+        if (!(headingErrorDeg <= FieldGeometry.RELOCALIZE_MAX_HEADING_ERROR_DEG)) {
+            return String.format(Locale.US, "refused: face the far wall (heading off by %.0f deg)", headingErrorDeg);
+        }
+        if (!(speedInS <= RELOCALIZE_MAX_SPEED_IN_S)) {
+            return String.format(Locale.US, "refused: moving %.1f in/s", speedInS);
+        }
+        if (!confirmed && !(errorIn <= RELOCALIZE_MAX_ERROR_IN)) {
+            return String.format(Locale.US, "refused: odometry %.0f in from the park corner; click AGAIN within %.0f s if the robot IS in the corner",
+                    errorIn, RELOCALIZE_CONFIRM_MS / 1000);
+        }
+        return null;
+    }
+
+    /**
+     * Right stick click: reset the Pinpoint pose to the park corner, if facing the far wall, stopped and
+     * plausibly there (odometry within 36 in, raw or camera-corrected), or on a second click within 2 s.
+     */
     public boolean relocalizeAtParkCorner() {
-        if (pinpoint == null || !poseValid) { relocalizeStatus = "refused: no Pinpoint pose"; return false; }
+        if (pinpoint == null || !poseValid) {
+            relocalizeStatus = "refused: no Pinpoint pose";
+            if (cameraLog != null) cameraLog.event("relocalize-refused-nopose", this);
+            return false;
+        }
         double[] corner = parkCornerPose(robot.alliance, headingRad);
         double error = Math.hypot(corner[0] - xIn, corner[1] - yIn);
+        double rawError = Math.hypot(corner[0] - rawXIn, corner[1] - rawYIn);
+        if (Double.isFinite(rawError)) error = Math.min(error, rawError);
         double speed = Math.hypot(aim.chassisVxInS, aim.chassisVyInS);
         double headingError = FieldGeometry.headingErrorFromFarWallDeg(headingRad);
-        if (headingError > FieldGeometry.RELOCALIZE_MAX_HEADING_ERROR_DEG) {
-            relocalizeStatus = String.format(Locale.US, "refused: face the far wall (heading off by %.0f deg)", headingError);
+        double now = nowMs();
+        boolean confirmed = now - relocalizeDistanceRefusedMs <= RELOCALIZE_CONFIRM_MS;
+        String refusal = relocalizeRefusal(error, headingError, speed, confirmed);
+        if (refusal != null) {
+            relocalizeStatus = refusal;
+            boolean distance = refusal.startsWith("refused: odometry");
+            relocalizeDistanceRefusedMs = distance ? now : Double.NEGATIVE_INFINITY;
+            if (cameraLog != null) cameraLog.event(distance ? "relocalize-refused-distance"
+                    : refusal.startsWith("refused: moving") ? "relocalize-refused-moving" : "relocalize-refused-heading", this);
             return false;
         }
-        if (error > RELOCALIZE_MAX_ERROR_IN) {
-            relocalizeStatus = String.format(Locale.US, "refused: odometry %.0f in from the park corner", error);
-            return false;
-        }
-        if (!(speed <= RELOCALIZE_MAX_SPEED_IN_S)) {
-            relocalizeStatus = String.format(Locale.US, "refused: moving %.1f in/s", speed);
-            return false;
-        }
+        relocalizeDistanceRefusedMs = Double.NEGATIVE_INFINITY;
         pinpoint.setPosition(new Pose2D(DistanceUnit.INCH, corner[0], corner[1], AngleUnit.RADIANS, corner[2]));
         relocalizeStatus = String.format(Locale.US, "OK: moved %.1f in to (%.1f, %.1f, %.0f deg)",
                 error, corner[0], corner[1], Math.toDegrees(corner[2]));
         setPose(corner[0], corner[1], corner[2], omegaRadS, true);
         poseStatus = "RELOCALIZED";
         aim.aimTrimDeg = 0; // A fresh pose starts without the driver's aim nudge.
+        aim.poseJumped();   // The jump is not chassis motion: no turret kick, no stale vision lock.
         camera.reset();     // ...and without a camera correction (the Pinpoint is now on truth).
         rawXIn = corner[0]; rawYIn = corner[1]; rawHeadingRad = corner[2];
         lastRawX = Double.NaN;

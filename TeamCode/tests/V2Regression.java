@@ -70,6 +70,14 @@ public final class V2Regression {
         near(Robot.shootingFeedTransmission(-1, false, 0.75, true), -1, 0, "Collecting with the gate closed never pauses");
         near(Robot.shootingFeedTransmission(0.3, false, 0.75, true), 0.3, 0, "Backing balls off is unchanged");
         Robot.FEED_WAIT_FOR_FLYWHEEL = false;
+        // Turret lock (2026-12-06): touchpad toggles holding the turret at its starting position (encoder 0).
+        check(BioBuzzTeleOpV2.toggledTurretLock(false, true), "Touchpad tap locks the turret");
+        check(!BioBuzzTeleOpV2.toggledTurretLock(true, true), "A second tap unlocks it");
+        check(BioBuzzTeleOpV2.toggledTurretLock(true, false) && !BioBuzzTeleOpV2.toggledTurretLock(false, false),
+                "No tap: the lock stays as it is");
+        check(BioBuzzTeleOpV2.turretCentered(false, true), "Locked: the turret is held at its starting position");
+        check(BioBuzzTeleOpV2.turretCentered(true, false), "B still centers the turret while held");
+        check(!BioBuzzTeleOpV2.turretCentered(false, false), "Unlocked and B released: the turret aims again");
         near(BioBuzzTeleOpV2.AIM_NUDGE_DEG, 2, 0, "Aim nudge is 2 deg per tap");
         near(BioBuzzTeleOpV2.nudgedAimTrim(0, false, true), 2, 0, "D-pad right tap nudges the aim right (clockwise)");
         near(BioBuzzTeleOpV2.nudgedAimTrim(2, false, true), 4, 0, "Taps add up and the offset is kept");
@@ -979,6 +987,31 @@ public final class V2Regression {
         double len = org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.ROBOT_LENGTH_IN;
         double wid = org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.ROBOT_WIDTH_IN;
         double f = org.firstinspires.ftc.teamcode.FieldGeometry.FIELD_SIZE_IN;
+        // 2026-12-06: refusal reasons, and the second-click override when odometry has drifted far.
+        check(RobotV2.relocalizeRefusal(10, 5, 0.5, false) == null, "Re-localize: facing the far wall, stopped, 10 in off -> accepted");
+        check(RobotV2.relocalizeRefusal(44, 5, 0.5, false).startsWith("refused: odometry"),
+                "Re-localize: odometry 44 in off (the red matches) -> first click refused");
+        check(RobotV2.relocalizeRefusal(44, 5, 0.5, true) == null, "Re-localize: a second click within 2 s overrides the distance check");
+        check(RobotV2.relocalizeRefusal(120, 5, 0.5, true) == null, "The override accepts any drift, however large");
+        check(RobotV2.relocalizeRefusal(10, 45, 0.5, true).startsWith("refused: face the far wall"),
+                "The override never skips the facing-the-far-wall check");
+        check(RobotV2.relocalizeRefusal(10, 5, 8, true).startsWith("refused: moving"), "The override never skips the stopped check");
+        check(RobotV2.relocalizeRefusal(Double.NaN, Double.NaN, Double.NaN, false) != null, "NaN inputs are refused");
+        near(RobotV2.RELOCALIZE_MAX_ERROR_IN, 36, 0, "One click still needs odometry within 36 in (stray clicks at the FLOWER do nothing)");
+        near(RobotV2.RELOCALIZE_CONFIRM_MS, 2000, 0, "Second click within 2 s");
+        // A pose jump must not look like chassis motion to the turret.
+        FieldAimV2 jumpAim = aim();
+        jumpAim.setFieldTarget(56.3, 80);
+        for (int i = 0; i < 10; i++) { T[0] += 20; jumpAim.update(pose(180, 30, 100, 90)); }
+        jumpAim.poseJumped();
+        T[0] += 20;
+        jumpAim.update(pose(180, 8.8, 132.7, 90));
+        check(jumpAim.chassisVxInS == 0 && jumpAim.chassisVyInS == 0, "After a re-localize the pose jump is not read as chassis velocity");
+        T[0] += 20;
+        jumpAim.update(pose(180, 8.8, 132.7, 90));
+        T[0] += 80;
+        jumpAim.update(pose(180, 8.8, 132.7, 90));
+        near(jumpAim.chassisVxInS, 0, 1e-9, "Velocity is measured again from the new pose");
         double[] blue = RobotV2.parkCornerPose(Robot.Alliance.BLUE, Math.toRadians(93));
         near(blue[0], wid / 2, 1e-9, "Corner x: half the robot width from the x=0 wall (facing the far wall)");
         near(blue[1], f - len / 2, 1e-9, "Corner y: half the robot length from the far wall");
@@ -1062,10 +1095,12 @@ public final class V2Regression {
         check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 200, 50), "Turret slewing: no fix");
         check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 10, 400), "Old frame: no fix");
         // CELL mapping: audience at the far wall.
-        check(org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(38)
-                && org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(35), "AUDIENCE clusters (blue 38-41, red 34-37) are the far CELL");
-        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(42)
-                && !org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(31), "SCORING clusters (blue 42-45, red 30-33) are the START-side CELL");
+        for (int id = 30; id <= 45; id++) {
+            boolean far = (id >= 30 && id <= 33) || (id >= 38 && id <= 41);
+            check(org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(id) == far,
+                    "Tag " + id + (far ? " is on the far CELL" : " is on the START-side CELL")
+                            + " (low-id cluster = far for both alliances; red verified from the 2026-12-06 match logs)");
+        }
         check(RobotV2.clusterTagId(HiveTargetV2.Cell.LOW_IDS, Robot.Alliance.BLUE) == 38
                 && RobotV2.clusterTagId(HiveTargetV2.Cell.HIGH_IDS, Robot.Alliance.RED) == 34, "V2 cluster -> tag id mapping");
         c.reset();

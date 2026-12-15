@@ -211,6 +211,19 @@ public final class FieldAimV2 {
         if (Double.isFinite(guessX) && Double.isFinite(guessY)) setGuess(guessX, guessY);
     }
 
+    /**
+     * The pose was reset (re-localize): forget the pose history so the jump is not read as chassis
+     * motion (a 40 in jump over the 60 ms velocity window would be ~650 in/s of feedforward), and drop
+     * any vision lock placed with the old pose.
+     */
+    public void poseJumped() {
+        histCount = 0;
+        histNext = 0;
+        lockPoseX = lockPoseY = lockPoseH = Double.NaN;
+        settled = false;
+        dropVisionLock();
+    }
+
     /** Back to the fixed odometry CELL position (vision lock lost, CELL switch or reset). */
     private void dropVisionLock() {
         lastObservationMs = Double.NEGATIVE_INFINITY;

@@ -4,13 +4,13 @@
 or **BioBuzz Blue/Red TeleOp V2**. Both use gamepad 1: left stick drive/strafe, right stick X
 rotate, LB slow drive, hold RT / LT for intake in / out (RT collecting with the gate closed runs the intake at 1.0 and the transmission at 0.7 in TeleOp V2 (AutoPath collects the same way), and slows the transmission to 0.5 once the ball sensor sees a ball; with RT/LT released the intake is off, even with a ball seen), A shooter toggle, X gate toggle
 (V2: X toggles the whole shooting sequence: gate open, intake in, LED purple; starts only within +/-50 RPM),
-hold LB + tap D-pad left/right to change the shooting feed speed by 0.05 (V2), Y auto-aim toggle, B hold to center the turret, D-pad left/right: with auto-aim on, tap to nudge the aim 2° (V2; kept until BACK or re-localize), with auto-aim off, hold to jog the turret,
+hold LB + tap D-pad left/right to change the shooting feed speed by 0.05 (V2), Y auto-aim toggle, B hold to center the turret, touchpad tap (PS4/PS5 controller, V2) toggles the turret lock: held at its starting position until tapped again (1 rumble blip = locked, 2 = aiming again), D-pad left/right: with auto-aim on, tap to nudge the aim 2° (V2; kept until BACK or re-localize), with auto-aim off, hold to jog the turret,
 D-pad up/down RPM trim, and RB flower toggle. Back zeros the turret during INIT only.
 The gamepad 2 references below describe the original two-person TeleOps and calibration tools.
 V2 details are in [V2.md](V2.md).
 
 V2 calibration additions: up/down trims **10 RPM**, or **1 RPM** with LB held; left stick click
-freezes/unfreezes the table RPM; right stick click logs a point while calibrating, otherwise re-localizes at the park corner facing the far wall (V2); Back after
+freezes/unfreezes the table RPM; right stick click logs a point while calibrating, otherwise re-localizes at the park corner facing the far wall (V2; one long rumble = done, two blips = refused, click again within 2 s to force it when odometry has drifted far); Back after
 START clears trim only. V2 TeleOp's ready indication uses **+/-10 RPM for 150 ms**, while X/RT
 retain manual gate/feed control. Original TeleOp trim remains 50 RPM per press.
 

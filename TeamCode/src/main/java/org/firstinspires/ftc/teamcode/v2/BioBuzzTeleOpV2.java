@@ -81,6 +81,7 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
         ShotLoggerV2 logger = new ShotLoggerV2();
         ShotTraceV2 shotTrace = ShotTraceV2.open(); // Per-loop flywheel/feed CSV while the shooter is on.
         boolean autoAim = true;
+        boolean turretLocked = false; // Touchpad toggle: turret held at its starting position (encoder 0).
         double shootFeedPower = Robot.TRANSMISSION_SHOOT_POWER; // LB + D-pad left/right adjusts it.
         ShootingToggle shooting = new ShootingToggle();
         FeedJamGuardV2 jamGuard = new FeedJamGuardV2();
@@ -149,21 +150,27 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
 
                 // ---------------- turret (right stick remains chassis steering)
                 if (operator.yWasPressed()) autoAim = !autoAim;
+                // Touchpad (PS4/PS5 controllers): toggle the turret lock at its starting position.
+                if (operator.touchpadWasPressed()) {
+                    turretLocked = toggledTurretLock(turretLocked, true);
+                    operator.rumbleBlips(turretLocked ? 1 : 2); // 1 blip = locked, 2 = back to aiming.
+                }
+                boolean centerTurret = turretCentered(operator.b, turretLocked);
                 boolean nudgeLeft = operator.dpadLeftWasPressed(), nudgeRight = operator.dpadRightWasPressed();
                 boolean feedSpeedMode = operator.left_bumper;
                 if (feedSpeedMode) {
                     // Hold LB: D-pad left/right taps change the shooting feed (transmission) speed by 0.05.
                     shootFeedPower = adjustedShootFeedPower(shootFeedPower, nudgeLeft, nudgeRight);
-                    v2.driveTurret(autoAim, operator.b, 0); // No aim nudge or jog while LB is held.
+                    v2.driveTurret(autoAim, centerTurret, 0); // No aim nudge or jog while LB is held.
                 } else if (autoAim) {
                     // Auto-aim on: a D-pad left/right TAP shifts the aim 2 deg and keeps it (like Meta^Infinity).
                     v2.aim.aimTrimDeg = nudgedAimTrim(v2.aim.aimTrimDeg, nudgeLeft, nudgeRight);
-                    v2.driveTurret(true, operator.b, 0);
+                    v2.driveTurret(true, centerTurret, 0);
                 } else {
                     // Auto-aim off (Y): held D-pad left/right jogs the turret as before.
                     double manual = manualTurretPower(operator);
                     boolean manualActive = Math.abs(manual) > STICK_DEADBAND;
-                    v2.driveTurret(false, operator.b, manualActive ? manual : 0);
+                    v2.driveTurret(false, centerTurret, manualActive ? manual : 0);
                 }
 
                 // ---------------- gamepad 2 (optional, tuning): reversal before shots
@@ -184,7 +191,9 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                 if (operator.rightStickButtonWasPressed()) {
                     if (!calibration.enabled()) {
                         // Not calibrating: right stick click re-localizes at the park corner.
+                        // One long rumble = re-localized; two short blips = refused (reason on telemetry).
                         if (v2.relocalizeAtParkCorner()) operator.rumble(300);
+                        else operator.rumbleBlips(2);
                     } else if (!Double.isFinite(v2.shotDistanceM)) {
                         logger.lastMessage = "Point not logged: need a valid odometry pose (shot distance)";
                     } else {
@@ -272,6 +281,8 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                                     sequencer.reliefMs, sequencer.reliefPower) : "");
                     telemetry.addData("Shot table log", logger.lastMessage);
                     telemetry.addData("Shot trace", "%s (%d rows)", shotTrace.fileName, shotTrace.rows);
+                    telemetry.addData("Turret lock", turretLocked
+                            ? "LOCKED at the starting position (touchpad to unlock)" : "off (touchpad to lock at the starting position)");
                     v2.addTelemetry(telemetry);
                     telemetry.addData("Pollen", robot.ballPresent ? "present (%.1f cm)" : "none (%.1f cm)",
                             robot.ballDistanceCm);
@@ -378,6 +389,16 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
     static final double AIM_NUDGE_DEG = 2.0;
 
     /** D-pad left taps move the aim left (counterclockwise), right taps move it right. */
+    /** Touchpad tap flips the turret lock (team request 2026-12-06). */
+    static boolean toggledTurretLock(boolean locked, boolean touchpadTap) {
+        return touchpadTap != locked;
+    }
+
+    /** The turret goes to its starting position while B is held (as before) or while the lock is on. */
+    static boolean turretCentered(boolean bHeld, boolean locked) {
+        return bHeld || locked;
+    }
+
     static double nudgedAimTrim(double trimDeg, boolean leftTap, boolean rightTap) {
         double t = Double.isFinite(trimDeg) ? trimDeg : 0;
         return t + (rightTap ? AIM_NUDGE_DEG : 0) - (leftTap ? AIM_NUDGE_DEG : 0);

@@ -24,6 +24,7 @@ public final class AutoPathRegression {
         assertRegistered(AutoPath.class, "AutoPath");
         assertRegistered(AutoPathDriveOnly.class, "AutoPath (Drive Only)");
         assertRegistered(AutoPathFeedWait.class, "AutoPath Feed Wait");
+        assertRegistered(ParkAuto.class, "Park Auto (far corner)");
         if (new AutoPath().feedWaitForFlywheel() || !new AutoPathFeedWait().feedWaitForFlywheel()
                 || new AutoPathDriveOnly().feedWaitForFlywheel()) {
             throw new AssertionError("Only AutoPath Feed Wait pauses the feed for the flywheel");
@@ -61,6 +62,22 @@ public final class AutoPathRegression {
         assertPoint(p14.get(.5), (47.0358 + 2 * 47.1078 + 9.91) / 4, (138.5585 + 2 * 90.981 + 114.85) / 4);
         assertHeading(p14.heading(0), Math.PI / 2);
         assertHeading(p14.heading(1), Math.PI / 2);
+        // Park Auto (team 2026-12-06): far corner on the parking-zone side -> AutoPath's park spot, facing the far wall.
+        Path park = ParkAuto.parkPath();
+        assertPoint(park.get(0), 448.7 / 25.4 / 2, 141.0 - 423.17683 / 25.4 / 2);
+        assertPoint(park.get(1), 9.91, 114.85);
+        assertPoint(park.get(.5), (448.7 / 25.4 / 2 + 9.91) / 2, (141.0 - 423.17683 / 25.4 / 2 + 114.85) / 2);
+        for (double t : new double[]{0, .5, 1}) assertHeading(park.heading(t), Math.PI / 2);
+        double[] corner = FieldGeometry.parkCornerPose();
+        if (Math.abs(ParkAuto.START.x() - corner[0]) > 1e-9 || Math.abs(ParkAuto.START.y() - corner[1]) > 1e-9
+                || Math.abs(ParkAuto.START.heading() - corner[2]) > 1e-9 || ParkAuto.PARK != AutoPath.POINT_14) {
+            throw new AssertionError("Park Auto starts at the re-localize corner and ends on AutoPath's park spot");
+        }
+        Integer carried = Robot.carriedTurretReferenceTicks;
+        Robot.carriedTurretReferenceTicks = 123;
+        ParkAuto.carryTurretZero(null);
+        if (Robot.carriedTurretReferenceTicks != 123) throw new AssertionError("No turret motor leaves the carried zero alone");
+        Robot.carriedTurretReferenceTicks = carried;
         checkVolley3Plan();
         if (!org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.SHOOTER_VOLTAGE_COMPENSATION
                 || org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.SHOOT_READY_RPM_TOLERANCE != 65.0) {
@@ -79,7 +96,7 @@ public final class AutoPathRegression {
         checkFlowerExit(false);
         checkFlowerExit(true);
         checkAutoTurretSearch();
-        System.out.println("Passed eight-path geometry (park), FLOWER shuffle, headings, speed, pauses, FLOWER recovery, and registration checks.");
+        System.out.println("Passed eight-path geometry (park), Park Auto, FLOWER shuffle, headings, speed, pauses, FLOWER recovery, and registration checks.");
     }
 
     /** AutoPath's turret sweeps whenever the tag is lost, even though the heading is known. */

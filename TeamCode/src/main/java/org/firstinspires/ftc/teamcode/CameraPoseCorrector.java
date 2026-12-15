@@ -199,12 +199,14 @@ public final class CameraPoseCorrector {
     }
 
     /**
-     * Which CELL a tag cluster is on. The audience is at the far wall (team, 2026-11-28), so the
-     * AUDIENCE clusters (blue 38-41, red 34-37) are on the far CELL and the SCORING clusters
-     * (blue 42-45, red 30-33) on the START-side CELL.
+     * Which CELL a tag cluster is on: the low-id cluster of each HIVE (blue 38-41, red 30-33) is on
+     * the far CELL, the high-id cluster (blue 42-45, red 34-37) on the START-side CELL. Blue was
+     * verified on the field 2026-11-28. Red was mapped the other way (34-37 far) until 2026-12-06,
+     * when both red match logs showed 34-37 seen only from the START half and 30-33 only from the far
+     * half: on red the vision lock never engaged and every camera "fix" used the wrong CELL.
      */
     public static boolean clusterIsFarCell(int tagId) {
-        return (tagId >= 38 && tagId <= 41) || (tagId >= 34 && tagId <= 37);
+        return (tagId >= 38 && tagId <= 41) || (tagId >= 30 && tagId <= 33);
     }
 
     static double wrap(double a) {

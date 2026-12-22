@@ -91,13 +91,15 @@ public final class RobotControlsRegression {
                 });
     }
 
-    /** Auto's battery-scaled F (2026-12-05): same rule as TeleOp V2, written to the hub only on real changes. */
+    /**
+     * Auto's battery-scaled F (2026-12-05): same rule as TeleOp V2. Since the dual-motor change
+     * (2026-12-17) it feeds the software controller; the proxy fails on ANY hub call.
+     */
     static void shooterVoltageCompensation() {
-        double[] f = {Double.NaN}; int[] writes = {0}; double[] volts = {12.0};
+        double[] volts = {12.0};
         DcMotorEx shooter = (DcMotorEx) Proxy.newProxyInstance(DcMotorEx.class.getClassLoader(),
                 new Class<?>[]{DcMotorEx.class}, (proxy, method, a) -> {
-                    if (method.getName().equals("setVelocityPIDFCoefficients")) { f[0] = (double) a[3]; writes[0]++; return null; }
-                    throw new AssertionError("Unexpected shooter call: " + method.getName());
+                    throw new AssertionError("Voltage compensation must not touch the motor: " + method.getName());
                 });
         com.qualcomm.robotcore.hardware.VoltageSensor sensor = (com.qualcomm.robotcore.hardware.VoltageSensor)
                 Proxy.newProxyInstance(DcMotorEx.class.getClassLoader(),
@@ -108,23 +110,159 @@ public final class RobotControlsRegression {
         Robot r = new Robot();
         r.shooter = shooter;
         r.compensateShooterForVoltage(0);
-        check(writes[0] == 0, "No voltage sensors: F is left alone");
+        near(r.shooterHubF, Robot.SHOOTER_F, "No voltage sensors: F is left alone");
         r.useVoltageSensors(java.util.Collections.singletonList(sensor));
         r.compensateShooterForVoltage(0);
-        near(f[0], Robot.compensatedShooterF(Robot.SHOOTER_F, 12.0), "12 V: hub F scaled up from the 13.3 V reference");
-        check(f[0] > Robot.SHOOTER_F && r.shooterHubF == f[0], "Lower battery = larger F (software hold uses it too)");
+        near(r.shooterHubF, Robot.compensatedShooterF(Robot.SHOOTER_F, 12.0), "12 V: controller F scaled up from the 13.3 V reference");
+        check(r.shooterHubF > Robot.SHOOTER_F, "Lower battery = larger F");
+        near(r.batteryVolts, 12.0, "The reading is kept for kS compensation");
         volts[0] = 10.0;
         r.compensateShooterForVoltage(100_000_000L);
-        check(writes[0] == 1, "Voltage is re-read only every 0.5 s");
+        near(r.shooterHubF, Robot.compensatedShooterF(Robot.SHOOTER_F, 12.0), "Voltage is re-read only every 0.5 s");
         r.compensateShooterForVoltage(600_000_000L);
-        near(f[0], Robot.compensatedShooterF(Robot.SHOOTER_F, 10.0), "Sag to 10 V: F follows");
-        volts[0] = 10.05;
-        r.compensateShooterForVoltage(1_200_000_000L);
-        check(writes[0] == 2, "A tiny voltage change does not rewrite the hub F");
+        near(r.shooterHubF, Robot.compensatedShooterF(Robot.SHOOTER_F, 10.0), "Sag to 10 V: F follows");
+    }
+
+    /** Dual-motor shooter (2026-12-17): one software power for both motors, encoder averaging, faults, modes, fit. */
+    static void dualMotorShooter() {
+        double tps = Robot.SHOOTER_TICKS_PER_REV / 60;
+        double[] clock = {0};
+        Robot r = new Robot();
+        Motor one = new Motor(), two = new Motor();
+        r.shooter = one.servo;
+        r.shooter2 = two.servo;
+        r.shooterClockMs = () -> clock[0];
+        r.shooterOn = true;
+        check(r.shooterMotorStatus().startsWith("2 motors"), "Telemetry reports two motors");
+        r.updateShooter(3200);
+        near(one.power, 1.0, "Spin-up from rest: full power (HYBRID boost), gate closed or not");
+        near(two.power, one.power, "shooter2 gets exactly the same power");
+        check(r.shooterFeedBoost && r.shooterSoftwareControl, "Software boost is active");
+
+        one.velocity = 3190 * tps; two.velocity = 3230 * tps;
+        near(r.shooterRpm(), 3210, "Both encoders agree: averaged (halves the 42.9 RPM reading step)");
+        check(r.shooterEncoderSource.equals("both encoders"), "Telemetry says both encoders are used");
+        two.velocity = 0;
+        near(r.shooterRpm(), 3190, "shooter2 encoder not plugged in (reads 0): primary only");
+        check(r.shooterEncoderSource.equals("primary encoder only"), "...and telemetry says so");
+        two.velocity = 2800 * tps;
+        near(r.shooterRpm(), 3190, "Encoders that disagree by more than 150 RPM: primary only");
+        Robot.SHOOTER2_ENCODER_AVERAGE = false;
+        two.velocity = 3230 * tps;
+        near(r.shooterRpm(), 3190, "Averaging can be switched off");
+        Robot.SHOOTER2_ENCODER_AVERAGE = true;
+
+        one.velocity = two.velocity = 3200 * tps; clock[0] += 20;
+        r.updateShooter(3200);
+        double ff = Robot.SHOOTER_F * 3200 * tps / 32767.0;
+        check(!r.shooterFeedBoost, "At target the boost ends");
+        near(one.power, ff, "At target: feedforward hold (F * target)");
+        near(two.power, ff, "...on both motors");
+        near(r.flywheel.targetRpm, 3200, "The controller holds the commanded target");
+
+        // A reversed shooter2 shows up as encoders spinning opposite ways: cut both motors.
+        one.velocity = 1500 * tps; two.velocity = -1500 * tps; clock[0] += 20;
+        r.updateShooter(3200);
+        check(r.shooter2DirectionFault && one.power == 0 && two.power == 0,
+                "Encoders spinning opposite ways = SHOOTER2_DIRECTION wrong: both motors cut");
+        check(r.shooterFault().startsWith("SHOOTER2 DIRECTION"), "Telemetry names the fault");
+        one.velocity = two.velocity = 3000 * tps; clock[0] += 20;
+        r.updateShooter(3200);
+        near(one.power, 0, "The direction fault stays latched while the shooter stays on");
+        r.shooterOn = false;
+        r.updateShooter(3200);
+        check(!r.shooter2DirectionFault && one.power == 0 && two.power == 0, "Shooter off clears the fault");
+
+        // Motors fighting with no encoder on shooter2: the flywheel never turns -> stall guard.
+        r.shooterOn = true;
+        one.velocity = two.velocity = 0;
+        for (int i = 0; i < 74; i++) { r.updateShooter(3200); clock[0] += 20; }
+        check(!r.flywheel.stalled && one.power == 1.0, "Under 1.5 s at full power: still trying");
+        for (int i = 0; i < 4; i++) { r.updateShooter(3200); clock[0] += 20; }
+        check(r.flywheel.stalled && one.power == 0 && two.power == 0,
+                "1.5 s of full power with the flywheel stopped: stall guard cuts both motors");
+        check(r.shooterFault().startsWith("FLYWHEEL STALLED"), "Telemetry names the stall");
+        r.shooterOn = false;
+        r.updateShooter(3200);
+        check(!r.flywheel.stalled, "Shooter off re-arms the stall guard");
+        r.shooterOn = true;
+        double rpm = 0;
+        for (int i = 0; i < 200; i++) {
+            one.velocity = two.velocity = rpm * tps;
+            r.updateShooter(3200);
+            rpm = Math.min(3200, rpm + 25 * one.power); // A slow, heavy flywheel: ~1.3 s from rest.
+            clock[0] += 20;
+        }
+        check(!r.flywheel.stalled && Math.abs(rpm - 3200) < 50, "A normal (even slow) spin-up never trips the stall guard");
+
+        one.power = two.power = 0.5;
+        r.stopShooterMotors();
+        check(one.power == 0 && two.power == 0, "stopShooterMotors stops both motors");
+        DcMotorEx failing = (DcMotorEx) Proxy.newProxyInstance(DcMotorEx.class.getClassLoader(),
+                new Class<?>[]{DcMotorEx.class}, (proxy, method, a) -> { throw new IllegalStateException("write failed"); });
+        r.shooter = failing;
+        two.power = 0.5;
+        boolean threw = false;
+        try { r.setShooterPower(0); } catch (IllegalStateException e) { threw = true; }
+        check(threw && two.power == 0, "A failed write on one motor still stops the other, then reports the failure");
+        r.shooter = one.servo;
+
+        Robot single = new Robot();
+        Motor only = new Motor();
+        single.shooter = only.servo;
+        single.shooterClockMs = () -> clock[0];
+        only.velocity = 3100 * tps;
+        near(single.shooterRpm(), 3100, "No shooter2 in config: primary encoder, as before");
+        check(single.shooterMotorStatus().startsWith("1 motor"), "Telemetry reports one motor");
+        single.shooterOn = true;
+        single.updateShooter(3100);
+        near(only.power, Robot.SHOOTER_F * 3100 * tps / 32767.0, "Single-motor robots run the same controller");
+
+        // Controller modes, directly.
+        FlywheelController c = new FlywheelController();
+        check(c.mode == FlywheelController.Mode.HYBRID, "Default mode is HYBRID (bang-bang recovery + FF/P hold)");
+        double p = 100, f = Robot.SHOOTER_F, ff3200 = f * 3200 * tps / 32767.0;
+        near(c.update(0, 3200, 3050, p, f, 0), 1.0, "HYBRID: 150 RPM low boosts at full power");
+        c.reset();
+        c.mode = FlywheelController.Mode.PIDF;
+        near(c.update(0, 3200, 3050, p, f, 0), ff3200 + p * 150 * tps / 32767.0, "PIDF: the hub law, no boost");
+        check(!c.boosting, "PIDF never boosts");
+        c.mode = FlywheelController.Mode.BANG_BANG;
+        near(c.update(0, 3200, 3150, p, f, 0), 1.0, "BANG_BANG: 50 RPM low = full power");
+        near(c.update(0, 3200, 3250, p, f, 0), 0.0, "BANG_BANG: 50 RPM high = off");
+        near(c.update(0, 3200, 3190, p, f, 0), ff3200, "BANG_BANG: inside the band = feedforward");
+        check(c.mode.next() == FlywheelController.Mode.HYBRID && FlywheelController.Mode.HYBRID.next()
+                == FlywheelController.Mode.PIDF, "START in the tuner cycles HYBRID -> PIDF -> BANG_BANG");
+        c.mode = FlywheelController.Mode.PIDF;
+        near(c.update(0, 3200, 3200, p, f, 0.05), ff3200 + 0.05, "kS adds a constant power");
+        near(c.update(0, 0, 3200, p, f, 0.05), 0, "No target: no power");
+        near(c.update(0, 3200, 3600, p, f, 0), 0, "Far above target the output never goes negative (no reverse braking)");
+
+        // Feedforward fit from the Shooter Motor Check sweep.
+        double[] powers = {0.35, 0.42, 0.49, 0.56, 0.63};
+        double kV = 0.00017, kS = 0.04;
+        double[] rpms = new double[5], volts = new double[5], sagged = new double[5];
+        for (int i = 0; i < 5; i++) {
+            rpms[i] = (powers[i] - kS) / kV;
+            volts[i] = Robot.SHOOTER_F_REFERENCE_VOLTS;
+        }
+        double[] fit = FlywheelController.fitFeedforward(powers, rpms, volts);
+        near(fit[0], kS, "Fit recovers kS");
+        near(fit[1], kV * 32767 / tps, "Fit recovers F in hub units");
+        check(fit[2] > 0.999999, "A perfect line has r2 = 1");
+        for (int i = 0; i < 5; i++) { volts[i] = 12.0; sagged[i] = (powers[i] * 12.0 / 13.3 - kS) / kV; }
+        fit = FlywheelController.fitFeedforward(powers, sagged, volts);
+        near(fit[0], kS, "A sagging battery is normalized to 13.3 V before fitting");
+        check(FlywheelController.fitFeedforward(new double[]{0.4}, new double[]{2000}, new double[]{13}) == null,
+                "One point cannot be fitted");
+        double fOnly = FlywheelController.fOnlyAt(kS, kV * 32767 / tps, 3200);
+        near(FlywheelController.feedforward(3200, fOnly, 0), FlywheelController.feedforward(3200, kV * 32767 / tps, kS),
+                "F-only equivalent matches the kS + F feedforward at 3200 RPM");
     }
 
     public static void main(String[] args) {
         shooterVoltageCompensation();
+        dualMotorShooter();
         Gate gate = new Gate();
         Settings defaults = new Settings();
         Robot.GateController builtIn = new Robot.GateController(gate.servo, defaults.prefs);
@@ -203,7 +341,6 @@ public final class RobotControlsRegression {
         Motor transmission = new Motor();
         Motor intake = new Motor();
         Motor shooter = new Motor();
-        Motor turret = new Motor();
         robot.gate = gate.servo;
         Settings disabled = new Settings();
         disabled.values.put("disabled", true);
@@ -211,7 +348,6 @@ public final class RobotControlsRegression {
         robot.transmission = transmission.servo;
         robot.intake = intake.servo;
         robot.shooter = shooter.servo;
-        robot.turret = turret.servo;
         robot.targetVisible = true;
         robot.targetTx = 0;
         robot.shooterOn = true;
@@ -274,15 +410,6 @@ public final class RobotControlsRegression {
             check(!invalid.commandSaved(true) && gate.writes == writes, "Reject invalid stored endpoints");
         }
 
-        turret.ticks = Robot.TURRET_MAX_TICKS;
-        robot.aimTurret(false, 0.3);
-        near(turret.power, 0, "Positive turret soft limit remains enforced");
-        robot.aimTurret(false, -0.3);
-        near(turret.power, -0.3, "Inward turret movement remains available");
-        turret.ticks = Robot.TURRET_MIN_TICKS;
-        robot.aimTurret(false, -0.3);
-        near(turret.power, 0, "Negative turret soft limit remains enforced");
-
         Robot indicatorRobot = new Robot();
         Gate indicator = new Gate();
         indicatorRobot.led = indicator.servo;
@@ -319,6 +446,7 @@ public final class RobotControlsRegression {
         Robot distanceRobot = new Robot();
         Motor distanceShooter = new Motor();
         distanceRobot.shooter = distanceShooter.servo;
+        distanceRobot.shooterClockMs = () -> 0; // Deterministic: no slope prediction from real time.
         distanceRobot.shooterOn = true;
         distanceRobot.gateOpen = true;
         distanceRobot.ballColor = Robot.BallColor.BLUE;
@@ -361,25 +489,27 @@ public final class RobotControlsRegression {
         near(Robot.shootingFeedTransmission(-1, false), -1, "Gate closed (collecting) keeps full power");
         near(Robot.shootingFeedTransmission(0.3, false), 0.3, "Backing balls off is unchanged");
         near(Robot.shootingFeedTransmission(0, true), 0, "A stopped transmission is not started");
-        distanceRobot.gateOpen = false; // gate closed: back to the hub velocity PIDF
-        distanceShooter.velocity = 0;
+        distanceRobot.gateOpen = false; // gate closed: the SAME software controller (dual motors, 2026-12-17)
+        distanceShooter.velocity = (3235 - 300) * tps;
         distanceRobot.updateShooter(3235);
-        check(!distanceRobot.shooterSoftwareControl && !distanceRobot.shooterFeedBoost, "Gate closed returns to the hub PIDF");
-        near(distanceShooter.velocity, 3235 * tps, "Gate closed: the target reaches the hub velocity command");
+        check(distanceRobot.shooterSoftwareControl && distanceRobot.shooterFeedBoost && distanceShooter.power == 1.0,
+                "Gate closed: the same controller recovers at full power (the hub PIDF is never used)");
+        distanceShooter.velocity = 3235 * tps;
+        distanceRobot.updateShooter(3235);
+        near(distanceShooter.power, (Robot.SHOOTER_F * 3235 * tps) / 32767.0, "Gate closed at target: feedforward hold");
         check(distanceRobot.shooterAtSpeed(), "Readiness uses the same distance target as the motor");
         distanceRobot.targetFresh = false;
         distanceRobot.targetVisible = true;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
         near(distanceRobot.targetRpm, 3215, "Tag loss defaults immediately despite held visibility/stale distance");
-        near(distanceShooter.velocity, 3215 * Robot.SHOOTER_TICKS_PER_REV / 60,
-                "Fallback RPM reaches the motor");
+        near(distanceRobot.flywheel.targetRpm, 3215, "Fallback RPM reaches the flywheel controller");
         distanceRobot.targetFresh = true;
         distanceRobot.targetDistanceMeters = Double.NaN;
         near(distanceRobot.distanceBasedShooterRpm(), 3215, "Visible tag without a pose uses fallback");
         distanceRobot.targetDistanceMeters = 1.52;
         distanceRobot.rpmTrim = 50;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
-        near(distanceShooter.velocity, (Robot.rpmForDistance(1.52) + 50) * Robot.SHOOTER_TICKS_PER_REV / 60,
+        near(distanceRobot.flywheel.targetRpm, Robot.rpmForDistance(1.52) + 50,
                 "Manual trim remains an offset to distance RPM");
         distanceRobot.shooterOn = false;
         distanceShooter.power = 1;

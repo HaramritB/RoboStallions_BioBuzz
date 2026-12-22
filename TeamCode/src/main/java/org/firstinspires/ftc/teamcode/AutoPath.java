@@ -172,8 +172,7 @@ public class AutoPath extends LinearOpMode {
             if (useMechanisms()) {
                 flowerLever = FlowerLever.map(hardwareMap); // flowerLeft + flowerRight (mirrored)
                 flowerLever.setDeployed(false); // Flower OFF as soon as INIT is pressed.
-                // No Limelight (2026-11-23): with the Pedro pose the turret aims purely from odometry at
-                // our HIVE's CELL on the robot's half of the field, and RPM comes from that range.
+                // With the Pedro pose, RPM falls back to the odometry range to our HIVE's CELL.
                 mechanisms = BioBuzzAutoMechanisms.initialize(hardwareMap, alliance,
                         () -> -Math.toDegrees(follower.pose().heading()),
                         () -> -Math.toDegrees(follower.velocity().omega),
@@ -187,7 +186,6 @@ public class AutoPath extends LinearOpMode {
                 if (useMechanisms()) {
                     if (gamepad1.aWasPressed()) alliance = Robot.Alliance.BLUE;
                     if (gamepad1.bWasPressed()) alliance = Robot.Alliance.RED;
-                    if (gamepad1.backWasPressed()) mechanisms.zeroTurret();
                     mechanisms.setAlliance(alliance);
                 }
                 follower.localizer.update(); // Read only; never run the drive controller in INIT.
@@ -201,14 +199,11 @@ public class AutoPath extends LinearOpMode {
 
             if (useMechanisms()) {
                 Robot.lastAlliance = alliance;
-                // Like TeleOp: flywheel at calibrated RPM and turret tracking for the whole run,
-                // so every volley starts warm and aimed instead of from zero after stopping.
+                // Keep flywheel at calibrated RPM for the whole run so every volley starts warm.
                 mechanisms.keepShooterReady(true);
                 // Intake roller runs inward from START to the end of the route; the transmission runs only
                 // while collecting (wall, FLOWER) and feeding volleys.
                 mechanisms.keepIntakeRunning(true);
-                // TeleOp starts where this auto ends: hand it the turret zero (pointing backward).
-                mechanisms.carryTurretReferenceToTeleOp();
             }
             mechanisms.observe();
             if (flowerLever != null) flowerLever.setDeployed(false);
@@ -260,11 +255,9 @@ public class AutoPath extends LinearOpMode {
                     ? "ON: transmission pauses until the flywheel is back at speed" : "off");
         }
         if (useMechanisms()) {
-            telemetry.addData("Alliance", "%s (INIT: A blue / B red; same path and aim for both)", alliance);
-            telemetry.addData("Turret zero", "INIT: point turret straight BACKWARD (%.0f deg), then BACK to zero",
-                    BioBuzzAutoConfig.TURRET_ZERO_DIRECTION_DEG);
+            telemetry.addData("Alliance", "%s (INIT: A blue / B red; same path for both)", alliance);
             telemetry.addData("Mechanisms", mechanisms.state());
-            telemetry.addData("Shooter / aiming / gate", mechanisms.diagnostics());
+            telemetry.addData("Shooter / gate", mechanisms.diagnostics());
             telemetry.addData("Feed RPM: start / target / minimum", mechanisms.feedRpmTelemetry());
             telemetry.addData("Mechanism failure", mechanisms.failure().isEmpty() ? "none" : mechanisms.failure());
             telemetry.addData("Mechanism warning", mechanisms.warning().isEmpty() ? "none" : mechanisms.warning());

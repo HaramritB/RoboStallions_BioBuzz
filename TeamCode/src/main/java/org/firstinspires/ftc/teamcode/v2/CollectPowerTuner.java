@@ -13,7 +13,7 @@ import org.firstinspires.ftc.teamcode.Robot;
  * intake and transmission while collecting, and both again once the ball sensor sees a ball.
  * Collecting uses the same rule as TeleOp V2 (BioBuzzTeleOpV2.collectPower), so the values shown
  * under "Save to Robot.java" behave the same there. Nothing is saved on the robot: copy them into
- * Robot.java and redeploy. The gate stays closed; the shooter, turret and drive never move.
+ * Robot.java and redeploy. The gate stays closed; the shooter and drive never move.
  *
  * Controls: hold RT collect, hold LT eject (full power), D-pad up/down pick a value,
  * D-pad left/right -/+ step, B step 0.05 / 0.01, X reset the picked value, Back reset all.
@@ -58,7 +58,7 @@ public class CollectPowerTuner extends LinearOpMode {
     @Override
     public void runOpMode() {
         Robot robot = new Robot();
-        robot.initMechanismsOnly(hardwareMap, false); // Gate closes (if calibrated); turret encoder kept.
+        robot.initMechanismsOnly(hardwareMap, false); // Gate closes (if calibrated).
         double[] values = codeValues();
         int selected = 0;
         double step = COARSE_STEP;

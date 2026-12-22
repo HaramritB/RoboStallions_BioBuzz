@@ -49,12 +49,8 @@ public final class BioBuzzAutoConfig {
      * 2026-12-03). false = intake and transmission at full power while collecting, as before.
      */
     public static boolean COLLECT_AT_TELEOP_POWERS = true;
-    // Same as TeleOp V2 (2026-11-29): odometry aims the turret; with 2+ tags of the aimed CELL in
-    // view the Limelight centers it on the tag cluster, back to odometry 300 ms after they leave.
-    // false = odometry only (the pre-2026-11-29 AutoPath behavior).
-    public static final boolean VISION_LOCK = true;
     public static final double SHOOT_READY_STABLE_SECONDS = 0.30;
-    // Minimum time stopped at a shooting spot before feeding, so the turret settles after the chassis stops.
+    // Minimum time stopped at a shooting spot before feeding, so the chassis settles after stopping.
     public static final double SHOOT_MIN_SPINUP_SECONDS = 0.30;
     public static final double SHOOT_READY_MAX_SAMPLE_GAP_SECONDS = 0.15;
     public static final int SHOOT_READY_MIN_SAMPLES = 5;
@@ -68,26 +64,7 @@ public final class BioBuzzAutoConfig {
     // are shared with TeleOp V2 (Robot.GATE_RELIEF_MS / GATE_RELIEF_POWER); 0 ms disables it.
     public static final double GATE_RELIEF_SECONDS = Robot.GATE_RELIEF_MS / 1000.0;
     public static final double GATE_RELIEF_TRANSMISSION_POWER = Robot.GATE_RELIEF_POWER;
-    // No fresh aimed tag by this long after a volley starts: shoot at the calibrated-table RPM
-    // (latest filtered tag distance, or the 3215 RPM no-tag default) once the flywheel is stable.
-    public static final double SHOOT_AIM_GRACE_SECONDS = 2.0;
-    // ...but while the turret is still turning toward a known or visible HIVE (PRE-AIM, UNWIND,
-    // TRACK or REACQUIRE, i.e. anything but a blind sweep), keep the
-    // gate closed until SHOOT_FORCE_FEED_SECONDS: the 2nd volley used to fire mid-turn.
-    // HIVE memory: a sighting counts only when the chassis has been still this long, slower than
-    // these limits, and the turret is not slewing fast (camera latency would misplace the HIVE).
-    // Where the turret points (clockwise degrees from the robot front) when it is zeroed with BACK
-    // in INIT. The team zeros it pointing straight BACKWARD (180) at START, so the HIVE (behind
-    // the robot) is near encoder 0. The HIVE memory converts encoder angles with this; assuming
-    // 0 (forward) put the HIVE mirrored behind START and aimed volley 2 ~130 degrees off.
-    public static final double TURRET_ZERO_DIRECTION_DEG = 180.0;
-    public static final double HIVE_FIX_STILL_SECONDS = 0.25;
-    public static final double HIVE_FIX_MAX_SPEED_IN_S = 3.0;
-    public static final double HIVE_FIX_MAX_TURN_DEG_S = 5.0;
-    public static final double HIVE_FIX_MAX_TURRET_DEG_S = 120.0;
-    // Running average of the last ~N sightings (newer spots quickly outweigh odometry drift).
-    public static final int HIVE_FIX_AVERAGE_SAMPLES = 20;
-    // Flywheel still outside the +/-50 RPM band by now (e.g. low battery): feed anyway if it is
+    // Flywheel still outside the +/-65 RPM band by now (e.g. low battery): feed anyway if it is
     // at least SHOOT_FORCE_MIN_RPM_FRACTION of target, instead of waiting for the hard backstop.
     public static final double SHOOT_FORCE_FEED_SECONDS = 3.5;
     public static final double SHOOT_FORCE_MIN_RPM_FRACTION = 0.85;

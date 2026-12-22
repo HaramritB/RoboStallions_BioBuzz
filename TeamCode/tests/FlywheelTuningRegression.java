@@ -71,6 +71,12 @@ public final class FlywheelTuningRegression {
             set("gateController", new Robot.GateController(gate, prefs));
         }
         @Override protected long nanoTime() { return now; }
+        Object get(String name) throws Exception {
+            Field f = FlywheelTuning.class.getDeclaredField(name);
+            f.setAccessible(true); return f.get(this);
+        }
+        double value(String name) throws Exception { return ((Number) get(name)).doubleValue(); }
+        FlywheelController.Mode mode() throws Exception { return ((FlywheelController) get("controller")).mode; }
         void set(String name, Object value) throws Exception {
             Field f = FlywheelTuning.class.getDeclaredField(name);
             f.setAccessible(true); f.set(this, value);
@@ -91,38 +97,49 @@ public final class FlywheelTuningRegression {
         Test t = new Test();
         t.start(); t.tick(20);
         near(t.wheel.power, 0, "START keeps flywheel off");
-        near(t.wheel.p, 0, "Tuning starts with feedback disabled");
-        near(t.wheel.f, Robot.V2_TELEOP_SHOOTER_F, "Starts from V2 TeleOp's reference F; missing voltage falls back to it");
+        near(t.value("P"), 0, "Tuning starts with feedback disabled");
+        near(t.value("appliedF"), Robot.V2_TELEOP_SHOOTER_F, "Starts from V2 TeleOp's reference F; missing voltage falls back to it");
+        check(t.mode() == FlywheelController.Mode.HYBRID, "The tuner starts in the competition (HYBRID) mode");
         t.press(g -> g.left_stick_button = true);
         double[] speeds = FlywheelTuning.TEST_RPMS;
         check(java.util.Arrays.equals(speeds, new double[]{3025, 3060, 3080, 3100, 3135, 3155, 3175, 3195, 3225, 3235, 3300}),
                 "Test speeds: every distinct table RPM (2026-12-04 calibration) plus 3300: " + java.util.Arrays.toString(speeds));
-        near(t.wheel.velocity, speeds[0] * 28 / 60, "First target is the lowest table RPM");
+        near(t.value("targetRpm"), speeds[0], "First target is the lowest table RPM");
+        near(t.wheel.power, 1.0, "From rest the software controller spins up at full power (no hub velocity command)");
         for (int i = 1; i < speeds.length; i++) {
             t.press(g -> g.y = true);
-            near(t.wheel.velocity, speeds[i] * 28 / 60, "Y advances to " + speeds[i] + " RPM");
+            near(t.value("targetRpm"), speeds[i], "Y advances to " + speeds[i] + " RPM");
         }
         t.press(g -> g.y = true);
-        near(t.wheel.velocity, speeds[0] * 28 / 60, "Y wraps to the lowest table RPM");
+        near(t.value("targetRpm"), speeds[0], "Y wraps to the lowest table RPM");
+        t.wheel.velocity = speeds[0] * 28 / 60; t.tick(20);
+        near(t.wheel.power, Robot.V2_TELEOP_SHOOTER_F * speeds[0] * 28 / 60 / 32767, "At target with P=0: feedforward only");
+        t.wheel.velocity = 0;
+        t.press(g -> g.start = true);
+        check(t.mode() == FlywheelController.Mode.PIDF, "START switches to PIDF for comparison");
+        t.press(g -> g.start = true);
+        check(t.mode() == FlywheelController.Mode.BANG_BANG, "...then BANG_BANG");
+        t.press(g -> g.start = true);
+        check(t.mode() == FlywheelController.Mode.HYBRID, "...then back to HYBRID");
 
         t.press(g -> g.dpad_right = true);
-        near(t.wheel.f, Robot.V2_TELEOP_SHOOTER_F + 0.1, "F starts with 0.1 adjustments");
+        near(t.value("appliedF"), Robot.V2_TELEOP_SHOOTER_F + 0.1, "F starts with 0.1 adjustments");
         t.press(g -> g.dpad_left = true);
         // 0.1 -> 0.01 -> 0.001 -> 0.0001 -> 10
         for (int i = 0; i < 4; i++) t.press(g -> g.b = true);
         t.press(g -> g.dpad_up = true);
-        near(t.wheel.p, 10, "P can be tuned in ten-point steps");
+        near(t.value("P"), 10, "P can be tuned in ten-point steps");
         t.press(g -> g.back = true);
-        near(t.wheel.p, 0, "Back returns immediately to F-only tuning");
+        near(t.value("P"), 0, "Back returns immediately to F-only tuning");
         t.press(g -> g.right_stick_button = true);
-        near(t.wheel.p, 90, "Right stick click jumps to the 90 preset");
+        near(t.value("P"), 90, "Right stick click jumps to the 90 preset");
         t.press(g -> g.right_stick_button = true);
-        near(t.wheel.p, 150, "Then 150");
+        near(t.value("P"), 150, "Then 150");
         t.press(g -> g.right_stick_button = true);
-        near(t.wheel.p, 180, "Then 180");
+        near(t.value("P"), 180, "Then 180");
         t.press(g -> g.right_stick_button = true);
-        near(t.wheel.p, 90, "Presets wrap back to 90");
-        near(t.wheel.f, Robot.V2_TELEOP_SHOOTER_F, "Presets change P only");
+        near(t.value("P"), 90, "Presets wrap back to 90");
+        near(t.value("appliedF"), Robot.V2_TELEOP_SHOOTER_F, "Presets change P only");
         t.press(g -> g.back = true);
 
         t.gamepad1.right_bumper = true; t.tick(20);
@@ -154,9 +171,11 @@ public final class FlywheelTuningRegression {
         t.set("logWriter", writer); t.set("recording", true); t.set("recordingStartNs", t.now);
         t.tick(20); writer.flush();
         String[] fields = csv.toString().trim().split(",", -1);
-        check(fields.length == 23, "Burst CSV contains 23 fields, including loop time and volley data");
+        check(fields.length == 25, "Burst CSV contains 25 fields, including loop time, volley data, power and mode");
         near(Double.parseDouble(fields[13]), 13.3, "CSV records the fixed F reference");
-        near(Double.parseDouble(fields[14]), t.wheel.f, "CSV distinguishes the applied hub F");
+        near(Double.parseDouble(fields[14]), t.value("appliedF"), "CSV distinguishes the applied F");
+        near(Double.parseDouble(fields[23]), t.wheel.power, "CSV records the power sent to the motors");
+        check(fields[24].equals("HYBRID"), "CSV records the controller mode");
         near(Double.parseDouble(fields[15]), 1, "CSV records whether the flywheel is running");
         near(Double.parseDouble(fields[18]), 20, "CSV records the loop time in ms");
         t.set("recording", false); t.set("logWriter", null);
@@ -179,7 +198,7 @@ public final class FlywheelTuningRegression {
         check(rows.size() == 3 && rows.get(0).startsWith("time_ms,volley,P"), "Volley file: header + one row per volley");
         near(Double.parseDouble(rows.get(1).split(",", -1)[12]), 0, "A volley with no speed dips counts no balls");
         String[] row = rows.get(2).split(",", -1);
-        check(row.length == 18, "Volley row has 18 columns");
+        check(row.length == 19 && row[18].equals("HYBRID"), "Volley row has 19 columns, the last is the controller mode");
         near(Double.parseDouble(row[12]), 4, "Four dips are counted as four balls");
         check(Double.parseDouble(row[8]) > Double.parseDouble(row[11]), "Later balls launch slower in this trace");
         check(!row[16].isEmpty(), "Recovery time is reported");

@@ -8,8 +8,6 @@ import com.qualcomm.robotcore.hardware.Gamepad;
 public abstract class BioBuzzTeleOp extends LinearOpMode {
 
     static final double SLOW_MODE_SCALE = 0.4;
-    static final double STICK_DEADBAND = 0.1;
-    static final double SINGLE_CONTROLLER_TURRET_JOG_POWER = 0.375;
     static final double FLOWER_ON = FlowerLever.DEPLOYED_POSITION;
     static final double FLOWER_OFF = FlowerLever.RETRACTED_POSITION;
 
@@ -34,8 +32,6 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
         robot.alliance = teleOpAlliance();
         Robot.lastAlliance = robot.alliance;
 
-        boolean autoAim = true;
-
         double minBurstRpm = Double.NaN;
 
         // =========================================
@@ -43,10 +39,6 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
         // =========================================
 
         while (opModeInInit()) {
-
-            if (operator.backWasPressed()) {
-                robot.zeroTurret();
-            }
 
             robot.updateSensors();
             // Keep the INIT OFF command powered if the hub dropped the servo PWM.
@@ -61,12 +53,6 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
                     robot.targetVisible
                             ? robot.aimTargetLabel()
                             : "NOT VISIBLE"
-            );
-
-            telemetry.addData(
-                    "Turret Angle",
-                    "%.2f deg",
-                    robot.turretDegrees()
             );
 
             telemetry.addData(
@@ -170,40 +156,6 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
                 }
 
                 // =====================================
-                // DRIVER 2: TURRET
-                // =====================================
-
-                if (operator.yWasPressed()) {
-                    autoAim = !autoAim;
-                }
-
-                // Only re-zero while pointing forward
-                if (!single && operator.backWasPressed()) {
-                    robot.zeroTurret();
-                }
-
-                double manualTurret = operator.right_stick_x;
-                if (single) {
-                    int jogDirection = (operator.dpad_right ? 1 : 0) - (operator.dpad_left ? 1 : 0);
-                    manualTurret = jogDirection * SINGLE_CONTROLLER_TURRET_JOG_POWER;
-                }
-
-                if (operator.b) {
-
-                    robot.turretToAngle(0);
-
-                } else if (
-                        Math.abs(manualTurret) > STICK_DEADBAND
-                ) {
-
-                    robot.aimTurret(false, manualTurret);
-
-                } else {
-
-                    robot.aimTurret(autoAim, 0);
-                }
-
-                // =====================================
                 // UPDATE SHOOTER
                 // =====================================
 
@@ -259,16 +211,11 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
                 }
 
                 // =====================================
-                // TURRET TELEMETRY
+                // VISION TELEMETRY
                 // =====================================
 
                 telemetry.addLine(
-                        "========== TURRET =========="
-                );
-
-                telemetry.addData(
-                        "Auto Aim",
-                        autoAim ? "ENABLED" : "DISABLED"
+                        "========== VISION =========="
                 );
 
                 telemetry.addData(
@@ -291,29 +238,6 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
                 } else {
                     telemetry.addData("Target TX", "unavailable (no matching tag)");
                 }
-
-                telemetry.addData(
-                        "Aim State",
-                        robot.turretAimState()
-                );
-
-                telemetry.addData(
-                        "Turret Angle",
-                        "%.2f deg",
-                        robot.turretDegrees()
-                );
-
-                telemetry.addData(
-                        "Turret Power",
-                        "%.3f",
-                        robot.turret.getPower()
-                );
-
-                telemetry.addData(
-                        "Manual Stick",
-                        "%.3f",
-                        manualTurret
-                );
 
                 // Show latest Limelight debug information
                 robot.addVisionTelemetry(telemetry);
@@ -416,8 +340,9 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
 
                 telemetry.addData(
                         "Current Velocity",
-                        "%.1f ticks/sec",
-                        robot.shooter.getVelocity()
+                        "%.1f ticks/sec (%s)",
+                        robot.shooterRpm() * Robot.SHOOTER_TICKS_PER_REV / 60.0,
+                        robot.shooterMotorStatus()
                 );
 
                 // =====================================
@@ -456,9 +381,6 @@ public abstract class BioBuzzTeleOp extends LinearOpMode {
                         robot.shotsFired
                 );
 
-                if (robot.isTurretStalled()) {
-                    telemetry.addLine("Turret stalled. Check wiring and restart OpMode to reset.");
-                }
                 telemetry.update();
             }
 

@@ -3,8 +3,8 @@ package org.firstinspires.ftc.teamcode;
 import org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig;
 
 /**
- * Field geometry for odometry-only aiming (no Limelight on the robot since 2026-11-23), shared by
- * AutoPath and TeleOp V2.
+ * Field geometry for odometry-based shot distance to our HIVE CELL, shared by AutoPath and
+ * TeleOp V2.
  *
  * Coordinates are the robot's own Pedro frame: origin at the field corner behind START, inches.
  * Red and blue run the same AutoPath from the same START in their own frame and the field is
@@ -77,12 +77,21 @@ public final class FieldGeometry {
     }
 
     /**
-     * Turret rotation axis: centered left-right, 145.086 mm from the back of the robot (measured
-     * 2026-11-23). The robot is 423.17683 mm long, so the axis is 2.62 in BEHIND the robot center.
+     * Shooter reference point: centered left-right, 145.086 mm from the back of the robot (measured
+     * 2026-11-23). The robot is 423.17683 mm long, so it is 2.62 in BEHIND the robot center.
      */
-    public static final double TURRET_FROM_BACK_IN = 145.086 / 25.4;
-    public static double turretForwardOffsetIn() {
-        return TURRET_FROM_BACK_IN - BioBuzzAutoConfig.ROBOT_LENGTH_IN / 2;
+    public static final double SHOOTER_FROM_BACK_IN = 145.086 / 25.4;
+    public static double shooterForwardOffsetIn() {
+        return SHOOTER_FROM_BACK_IN - BioBuzzAutoConfig.ROBOT_LENGTH_IN / 2;
+    }
+
+    /** Floor range (in) from the shooter position to the aimed CELL, or NaN if pose is invalid. */
+    public static double rangeToCellIn(double xIn, double yIn, double headingRad, boolean farCell) {
+        if (!Double.isFinite(xIn) || !Double.isFinite(yIn) || !Double.isFinite(headingRad)) return Double.NaN;
+        double offset = shooterForwardOffsetIn();
+        double sx = xIn + offset * Math.cos(headingRad);
+        double sy = yIn + offset * Math.sin(headingRad);
+        return Math.hypot(hiveXIn() - sx, cellYIn(farCell) - sy);
     }
 
     public static double centerIn() { return FIELD_SIZE_IN / 2; }

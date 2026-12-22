@@ -7,7 +7,7 @@ import java.io.File;
 import java.io.FileWriter;
 
 /**
- * AutoPath run log: one CSV row per loop with pose, turret, vision and shot state, written to
+ * AutoPath run log: one CSV row per loop with pose, vision and shot state, written to
  * /sdcard/FIRST/java/src/Datalogs/autopath_<millis>.csv on the Control Hub (same folder as the
  * flywheel logs). Logging never stops the autonomous: any file error just turns it off.
  */

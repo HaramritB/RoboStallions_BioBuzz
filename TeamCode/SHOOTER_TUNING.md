@@ -1,4 +1,64 @@
-# Shooter PIDF tuning and distance calibration
+# Shooter tuning and distance calibration
+
+## Dual-motor shooter (2026-12-17): read this first
+
+**What changed**
+
+- The flywheel has two motors: `shooter` (primary, its encoder is required) and `shooter2`. Add
+  `shooter2` to the robot's hardware configuration. Without it the robot runs single-motor as before.
+- Every OpMode (V2 TeleOp, AutoPath, the original TeleOp, Flywheel Tuning) now runs the flywheel on
+  `FlywheelController`, in software. It computes **one power and sends it to both motors**. The hub's
+  velocity PIDF is no longer used: the hub runs a separate loop for each motor from that motor's own
+  encoder, so two motors would fight, and a motor with no encoder plugged in would sit at full power.
+- Gains keep the same numbers and units as before (P 320, F 11.9598 at 13.3 V). There is one new
+  optional gain, `SHOOTER_KS`: a constant friction power, 0 until you measure it.
+- If `shooter2`'s encoder is plugged in and agrees with the primary, the two readings are averaged.
+  That halves the ~43 RPM reading step. Without that encoder, the primary encoder alone is used.
+- Two safety cut-offs. Telemetry names whichever one tripped:
+  - **Stall guard**: 0.5+ power for 1.5 s while the flywheel is still under 300 RPM cuts both
+    motors until the shooter is turned off and on.
+  - **Direction guard**: both encoders spinning opposite ways (`SHOOTER2_DIRECTION` is wrong) cuts
+    both motors.
+
+**Bring-up, in this order**
+
+1. **Shooter Motor Check** (Testing group), flywheel only:
+   - Hold **X** to run `shooter` alone: the flywheel must spin the shooting way. If it does not,
+     flip `SHOOTER_DIRECTION` **and** `SHOOTER2_DIRECTION` in `Robot.java`.
+   - Hold **B** to run `shooter2` alone: telemetry must say **OK**. On **WRONG**, flip
+     `SHOOTER2_DIRECTION`. Do not run TeleOp or Auto until both checks pass.
+2. Same OpMode, press **A**: a ~15 s sweep at five fixed powers fits **kS and F** for the new
+   wheels and two motors. Copy them into `Robot.java`:
+   - `SHOOTER_KS` gets kS.
+   - `SHOOTER_F` and `V2_TELEOP_SHOOTER_F` get F.
+
+   To keep kS at 0, use the "F-only" number instead. The fit is also appended to
+   `Datalogs/shooter_characterization.csv`.
+3. Same OpMode, press **Y** with the flywheel stopped: time from rest to 1000 / 2000 / 3000 RPM at
+   full power. Write it down. It is the direct measure of torque vs. inertia, so compare it whenever
+   the motors, wheels or gearing change.
+4. **Flywheel Tuning + Burst Logger**: shoot four-ball volleys as in the P comparison below, with
+   one addition: **START** cycles the controller mode, and each volley line and CSV row records it.
+   Compare **1st-last** across modes on the same battery. Two motors give the same P about 1.5x more
+   effect on the heavier wheel. If the speed hunts at idle, drop P (presets 90/150/180) before
+   anything else.
+
+**Controller modes** (`FlywheelController.Mode`; competition OpModes always use `DEFAULT_MODE` = HYBRID)
+
+| Mode | Below target | Near target | Above target |
+| --- | --- | --- | --- |
+| HYBRID (default) | Full power once 120+ RPM low, until within 60 (acts on the predicted speed while accelerating, so no overshoot) | kS + F x target + P x error | P term pulls power down, never below 0 |
+| PIDF | kS + F x target + P x error (what the hub ran) | same | same |
+| BANG_BANG | Full power when 30+ RPM low | kS + F x target | 0 when 30+ RPM high |
+
+**Reading your volleys**
+
+- **1st-last** over ~75 RPM: the wheel is not recovering between balls. Feed slower
+  (`TRANSMISSION_SHOOT_POWER`), use the Feed Wait TeleOp, or check the spin-up time.
+- **1st-last** small but shots still miss: flywheel speed is not the cause. Look at aim, ball
+  compression, the feed, or how each ball reaches the wheel.
+- Steady error at idle: F (or kS) is off. Re-run the sweep.
+
 
 Current V2 TeleOp trial: **P=180, I=D=0, reference F=12.71 at 13.3 V** (P was 90 until 2026-11-12), set in `Robot.java` as
 `V2_TELEOP_SHOOTER_P` and `V2_TELEOP_SHOOTER_F`. Only Blue/Red V2 TeleOp use these; the original
@@ -74,6 +134,7 @@ on the same battery.
 | D-pad right/left | Reference F up/down by the step size |
 | B | Step size: 0.1 -> 0.01 -> 0.001 -> 0.0001 -> 10 -> 1 -> 0.1 |
 | Back | P to zero (F-only tuning) |
+| Start | Controller mode: HYBRID -> PIDF -> BANG_BANG (shown on telemetry and saved with each volley) |
 | A | Start/stop the sample CSV (does not touch the flywheel) |
 | X | Gate open/closed (opening backs the transmission off at `Robot.GATE_RELIEF_POWER` 1.00 for `GATE_RELIEF_MS` 100 ms, feeding waits 250 ms) |
 | RT / LT (hold) | Load inward / eject outward |
@@ -226,5 +287,8 @@ With the gate closed the hub velocity PIDF runs exactly as before. `Robot.FEED_B
 turns the feeding controller off. TeleOp V2 telemetry shows `Flywheel control` (HUB PIDF / FEED BOOST /
 FEED HOLD); the AutoPath run log has `shooter_rpm, shooter_target_rpm, shooter_mode, shooter_power`.
 Tuning: if shots right after a recovery go long (overshoot), raise `FEED_BOOST_EXIT_RPM`; keep both
-boost thresholds above ~43 RPM (one velocity reading step). Flywheel Tuning still uses only the hub PIDF.
+boost thresholds above ~43 RPM (one velocity reading step).
+
+**Since 2026-12-17 (dual motors) this controller runs all the time**, gate open or closed, in every
+OpMode including Flywheel Tuning. The hub velocity PIDF is never used. See the section at the top.
 

@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.teamcode.FlowerLever;
+import org.firstinspires.ftc.teamcode.FlywheelController;
 import org.firstinspires.ftc.teamcode.Robot;
 
 import java.lang.reflect.Proxy;
@@ -29,12 +30,7 @@ public final class V2Regression {
     }
 
     public static void main(String[] args) {
-        // Camera-geometry tests below assume the turret axis at the chassis center; the odometry
-        // tests restore the measured offset (2.70 in behind center).
-        FieldAimV2.TURRET_OFFSET_FORWARD_IN = 0;
         hiveTargeting();
-        fieldAim();
-        quietAim();
         onePersonControls();
         flowerCommands();
         feedJamGuard();
@@ -46,10 +42,8 @@ public final class V2Regression {
         calibrationSpeed();
         preciseSpeedReadiness();
         burstEarlyEnd();
-        odometryOnlyAim();
+        fieldGeometryAndCellChoice();
         parkCornerRelocalize();
-        carriedTurretZero();
-        cameraDriftCorrection();
         System.out.println("Passed " + checks + " V2 regression checks.");
     }
 
@@ -70,21 +64,6 @@ public final class V2Regression {
         near(Robot.shootingFeedTransmission(-1, false, 0.75, true), -1, 0, "Collecting with the gate closed never pauses");
         near(Robot.shootingFeedTransmission(0.3, false, 0.75, true), 0.3, 0, "Backing balls off is unchanged");
         Robot.FEED_WAIT_FOR_FLYWHEEL = false;
-        // Turret lock (2026-12-06): touchpad toggles holding the turret at its starting position (encoder 0).
-        check(BioBuzzTeleOpV2.toggledTurretLock(false, true), "Touchpad tap locks the turret");
-        check(!BioBuzzTeleOpV2.toggledTurretLock(true, true), "A second tap unlocks it");
-        check(BioBuzzTeleOpV2.toggledTurretLock(true, false) && !BioBuzzTeleOpV2.toggledTurretLock(false, false),
-                "No tap: the lock stays as it is");
-        check(BioBuzzTeleOpV2.turretCentered(false, true), "Locked: the turret is held at its starting position");
-        check(BioBuzzTeleOpV2.turretCentered(true, false), "B still centers the turret while held");
-        check(!BioBuzzTeleOpV2.turretCentered(false, false), "Unlocked and B released: the turret aims again");
-        near(BioBuzzTeleOpV2.AIM_NUDGE_DEG, 2, 0, "Aim nudge is 2 deg per tap");
-        near(BioBuzzTeleOpV2.nudgedAimTrim(0, false, true), 2, 0, "D-pad right tap nudges the aim right (clockwise)");
-        near(BioBuzzTeleOpV2.nudgedAimTrim(2, false, true), 4, 0, "Taps add up and the offset is kept");
-        near(BioBuzzTeleOpV2.nudgedAimTrim(4, true, false), 2, 0, "D-pad left tap nudges back left");
-        near(BioBuzzTeleOpV2.nudgedAimTrim(0, true, false), -2, 0, "Left of center goes negative");
-        near(BioBuzzTeleOpV2.nudgedAimTrim(3, false, false), 3, 0, "No tap: the offset stays");
-        near(BioBuzzTeleOpV2.nudgedAimTrim(Double.NaN, false, true), 2, 0, "A missing offset starts from 0");
         double in = ShotSequencerV2.INWARD_TRANSMISSION, rt = -Robot.INTAKE_POWER;
         near(BioBuzzTeleOpV2.rtIntakeTransmission(in, rt, false, false), in, 0, "RT intake runs the transmission until a ball is seen");
         near(BioBuzzTeleOpV2.rtIntakeTransmission(in, rt, false, true), Math.signum(in) * 0.5, 0,
@@ -126,18 +105,6 @@ public final class V2Regression {
         double[] off = CollectPowerTuner.powers(tuned, false, false, false);
         near(off[0], 0, 0, "Tuner idle, no ball: intake off");
         Gamepad pad = new Gamepad();
-        pad.right_stick_x = 1;
-        near(BioBuzzTeleOpV2.manualTurretPower(pad), 0, 0,
-                "Chassis steering must never jog the turret in one-person TeleOp");
-        pad.dpad_right = true;
-        near(BioBuzzTeleOpV2.manualTurretPower(pad), 0.375, 0, "Held right D-pad jogs clockwise at 0.375");
-        near(BioBuzzTeleOpV2.manualTurretPower(pad), 0.375, 0, "Jog continues while held");
-        pad.dpad_left = true;
-        near(BioBuzzTeleOpV2.manualTurretPower(pad), 0, 0, "Opposing jog buttons cancel");
-        pad.dpad_right = false;
-        near(BioBuzzTeleOpV2.manualTurretPower(pad), -0.375, 0, "Held left D-pad jogs counterclockwise");
-        pad.dpad_left = false;
-        near(BioBuzzTeleOpV2.manualTurretPower(pad), 0, 0, "Releasing the D-pad ends manual jog");
 
         // Hold-to-run intake (team preference over toggles, 2026-11-13).
         pad.right_trigger = 1;
@@ -331,228 +298,7 @@ public final class V2Regression {
         check(hive.cell == HiveTargetV2.Cell.NONE, "Non-finite tx is ignored");
     }
 
-    // ================================================================ field-anchored aim
-
-    static final double[] T = {0};
-
-    static FieldAimV2 aim() {
-        T[0] = 0;
-        return new FieldAimV2(new Robot.TurretGains(), () -> T[0]);
-    }
-
-    static FieldAimV2.Inputs pose(double turret, double x, double y, double headingDeg) {
-        FieldAimV2.Inputs in = new FieldAimV2.Inputs();
-        in.turretDeg = turret;
-        in.minDeg = Robot.TURRET_MIN_DEG;
-        in.maxDeg = Robot.TURRET_MAX_DEG;
-        in.poseValid = true;
-        in.xIn = x;
-        in.yIn = y;
-        in.headingRad = Math.toRadians(headingDeg);
-        in.cameraUsable = true;
-        return in;
-    }
-
-    static int frame = 0;
-
-    static FieldAimV2.Inputs withFrame(FieldAimV2.Inputs in, double error, double range, double ageMs) {
-        in.observationFresh = true;
-        in.errorDeg = error;
-        in.rangeIn = range;
-        in.frameTimestamp = ++frame;
-        in.frameAgeMs = ageMs;
-        return in;
-    }
-
-    static void fieldAim() {
-        // A) Driving sideways keeps the turret on the remembered field target.
-        FieldAimV2 a = aim();
-        a.update(withFrame(pose(0, 0, 0, 0), 0, 100, 0));
-        check(a.targetConfirmed(), "A camera frame confirms a field target");
-        near(a.targetX(), 100, 1e-6, "Target placed 100 in ahead");
-        near(a.targetY(), 0, 1e-6, "Target placed straight ahead");
-        boolean sawFeedforward = false;
-        for (int i = 1; i <= 50; i++) {
-            T[0] += 10;
-            double p = a.update(pose(0, 0, i, 0));
-            if (i == 10) sawFeedforward = a.velocityTerm > 0 && p > 0;
-        }
-        near(a.goalDeg, Math.toDegrees(Math.atan2(50, 100)), 0.01,
-                "After strafing 50 in left with no vision, the goal is 26.6 deg clockwise");
-        check(a.state.startsWith("FIELD TRACK"), "Without fresh frames the turret tracks from odometry");
-        check(sawFeedforward, "Strafing adds clockwise feedforward before any error builds");
-
-        // B) Chassis rotation.
-        a = aim();
-        a.update(withFrame(pose(0, 0, 0, 0), 0, 100, 0));
-        T[0] += 10;
-        a.update(pose(0, 0, 0, 90));
-        near(a.goalDeg, 90, 1e-6, "Robot turned 90 deg CCW: turret goal 90 deg clockwise");
-
-        // C) Feedforward is no longer limited by the 0.22 tracking cap.
-        a = aim();
-        a.update(withFrame(pose(0, 0, 0, 0), 0, 100, 0));
-        T[0] += 10;
-        FieldAimV2.Inputs spin = pose(30, 0, 0, 30);
-        spin.omegaRadS = Math.toRadians(300);
-        spin.turretVelDegS = 300;
-        double spinPower = a.update(spin);
-        near(spinPower, new Robot.TurretGains().kV * 300 + Robot.TURRET_KS, 1e-9,
-                "300 deg/s chassis spin gets kV*300 + kS feedforward");
-        check(spinPower > Robot.TURRET_TRACK_MAX_POWER, "Spin feedforward exceeds the old 0.22 total cap");
-
-        // D) Latency: the turret angle at capture time is used.
-        a = aim();
-        for (int i = 0; i <= 20; i++) {
-            T[0] = i * 10;
-            if (i < 20) a.update(pose(i, 0, 0, 0)); // turret sweeping 100 deg/s
-        }
-        a.update(withFrame(pose(20, 0, 0, 0), 5, 100, 100)); // captured at t=100 ms, turret 10 deg
-        near(a.goalDeg, 15, 0.05, "Frame from 100 ms ago: goal = turret-at-capture (10) + error (5)");
-
-        // E) Reachable equivalents and unwinding.
-        near(FieldAimV2.nearestReachableAngle(200, 150, -250, 194), -160, 1e-9,
-                "Beyond the right limit, the equivalent angle a turn away is used");
-        near(FieldAimV2.nearestReachableAngle(100, -200, -250, 194), 100, 1e-9,
-                "Only in-range equivalents are chosen");
-        a = aim();
-        a.update(withFrame(pose(250, 0, 0, 0), 0, 100, 0)); // target at turret 250
-        T[0] += 10;
-        a.update(pose(250, 0, 0, 30)); // robot turns 30 CCW -> wants 280 -> beyond the +270 limit
-        check(a.state.equals("UNWIND LEFT") && a.returning(), "Passing the cable limit unwinds a full turn");
-
-        // F) No odometry: camera-only, then search (as the original).
-        a = aim();
-        FieldAimV2.Inputs noPose = pose(0, 0, 0, 0);
-        noPose.poseValid = false;
-        a.update(withFrame(noPose, 4, 100, 0));
-        check(a.state.equals("CAMERA ONLY"), "Without Pinpoint the camera goal is used");
-        near(a.goalDeg, 4, 1e-9, "Camera-only goal = turret + error");
-        T[0] += Robot.TURRET_REACQUIRE_MS + 10;
-        FieldAimV2.Inputs noPose2 = pose(0, 0, 0, 0);
-        noPose2.poseValid = false;
-        a.update(noPose2);
-        check(a.state.startsWith("SEARCH"), "Without Pinpoint and frames it searches, like the original");
-
-        // G) Auto: pre-aim at a guess, sweep only if the guess shows nothing.
-        a = aim();
-        a.searchIfLost = true;
-        a.setGuess(100, 0);
-        a.update(pose(0, 0, 0, 0));
-        check(a.state.equals("PRE-AIM GUESS") && a.targetIsGuess(), "Auto pre-aims at the guessed HIVE");
-        T[0] += FieldAimV2.GUESS_SEARCH_AFTER_MS + 10;
-        a.update(pose(0, 0, 0, 0));
-        check(a.state.startsWith("SEARCH (guess empty)"), "An empty guess falls back to a sweep");
-        T[0] += 10;
-        a.update(withFrame(pose(0, 0, 0, 0), 3, 90, 0));
-        check(a.targetConfirmed() && a.state.equals("TRACK"), "A sighting ends the search and confirms the target");
-        a.suppressSearch = true;
-        a.clearTarget();
-        a.searchIfLost = true;
-        T[0] += FieldAimV2.GUESS_SEARCH_AFTER_MS + 10;
-        a.update(pose(0, 0, 0, 0));
-        T[0] += FieldAimV2.GUESS_SEARCH_AFTER_MS + 10;
-        double held = a.update(pose(0, 0, 0, 0));
-        check(held == 0 && a.state.startsWith("HOLD"), "suppressSearch holds instead of sweeping (gate open)");
-
-        // H) TeleOp before any sighting: hold the field direction.
-        a = aim();
-        a.update(pose(20, 0, 0, 0));
-        check(a.state.equals("FIELD HOLD") && !a.targetConfirmed(), "TeleOp holds its starting field direction");
-        T[0] += 10;
-        a.update(pose(20, 0, 0, 30));
-        near(a.goalDeg, 50, 1e-6, "Field hold counter-rotates 30 deg for a 30 deg chassis turn");
-
-        // I) aimed() and J) trim.
-        a = aim();
-        a.update(withFrame(pose(0, 0, 0, 0), 1, 100, 0));
-        check(a.aimed(0), "Within 3 deg of a fresh camera-confirmed goal is aimed");
-        check(!a.aimed(5), "5 deg off is not aimed");
-        T[0] += FieldAimV2.AIM_MAX_OBSERVATION_AGE_MS + 10;
-        a.update(pose(0, 0, 0, 0));
-        check(!a.aimed(1), "A camera confirmation older than 1 s is not aimed");
-        a.aimTrimDeg = 2;
-        a.update(pose(0, 0, 0, 0));
-        near(a.goalDeg, 3, 1e-6, "Aim trim shifts the goal immediately");
-
-        // K) Encoder outside the soft limits recovers inward.
-        a = aim();
-        double recover = a.update(pose(Robot.TURRET_MAX_DEG + 3, 0, 0, 0));
-        check(a.state.equals("LIMIT RECOVERY LEFT") && recover < 0, "Above the right limit, drive back left");
-    }
-
     // ================================================================ distance filter
-
-    static void quietAim() {
-        FieldAimV2 a = aim();
-        a.update(withFrame(pose(0, 0, 0, 0), 0, 100, 0));
-        double peakGoal = 0, peakPower = 0;
-        for (int i = 1; i <= 80; i++) {
-            T[0] += 20;
-            FieldAimV2.Inputs in = withFrame(pose(0, 0, 0, 0), i % 2 == 0 ? 1.4 : -1.4, 100, 0);
-            in.turretVelDegS = i % 2 == 0 ? 8 : -8; // quantized encoder rate on a still turret
-            peakPower = Math.max(peakPower, Math.abs(a.update(in)));
-            peakGoal = Math.max(peakGoal, Math.abs(a.goalDeg));
-        }
-        check(peakGoal < 0.3 && peakPower == 0,
-                "Small alternating camera/encoder noise must not kick a settled turret");
-
-        // One bad frame (e.g. half a tag cluster blinking out) is ignored.
-        T[0] += 20;
-        double glitch = a.update(withFrame(pose(0, 0, 0, 0), 6, 100, 0));
-        check(Math.abs(a.goalDeg) < 0.3 && glitch == 0, "A single 6 deg glitch frame does not move the turret");
-        for (int i = 0; i < 5; i++) {
-            T[0] += 20;
-            a.update(withFrame(pose(0, 0, 0, 0), 0.2, 100, 0));
-        }
-        check(Math.abs(a.goalDeg) < 0.3, "Normal frames after a glitch keep the goal where it was");
-
-        // A real jump (two agreeing frames, e.g. the HIVE tipped) is taken without smoothing.
-        T[0] += 20;
-        a.update(withFrame(pose(0, 0, 0, 0), 12, 100, 0));
-        check(Math.abs(a.goalDeg) < 0.3, "The first frame of a jump is held for confirmation");
-        T[0] += 20;
-        double correction = a.update(withFrame(pose(0, 0, 0, 0), 12, 100, 0));
-        near(a.goalDeg, 12, 0.001, "A confirmed target change is acquired in full on the second frame");
-        check(correction > 0, "A large target change still starts the turret moving");
-
-        // Two disagreeing big frames are both glitches.
-        a = aim();
-        a.update(withFrame(pose(0, 0, 0, 0), 0, 100, 0));
-        T[0] += 20;
-        a.update(withFrame(pose(0, 0, 0, 0), 8, 100, 0));
-        T[0] += 20;
-        a.update(withFrame(pose(0, 0, 0, 0), -8, 100, 0));
-        check(Math.abs(a.goalDeg) < 0.3, "Opposite big glitches on back-to-back frames are both rejected");
-
-        // Small sustained bias must converge instead of being mistaken for noise forever.
-        a = aim();
-        a.update(withFrame(pose(0, 0, 0, 0), 0, 100, 0));
-        for (int i = 0; i < 60; i++) {
-            T[0] += 20;
-            a.update(withFrame(pose(0, 0, 0, 0), 2, 100, 0));
-        }
-        near(a.goalDeg, 2, 0.001, "Sustained small error converges to the measured target");
-        check(a.staticTerm > 0 && a.staticTerm < Robot.TURRET_KS,
-                "Near-goal corrections receive a smaller friction kick");
-
-        // Smoothing observations must not smooth away immediate odometry compensation.
-        T[0] += 10;
-        a.update(pose(0, 0, 0, 30));
-        near(a.goalDeg, 32, 0.001, "Heading compensation remains immediate after vision smoothing");
-
-        a = aim();
-        FieldAimV2.Inputs in = pose(0, 0, 0, 0);
-        in.poseValid = false;
-        a.update(withFrame(in, 0, 100, 0));
-        for (int i = 1; i <= 20; i++) {
-            T[0] += 20;
-            in = pose(0, 0, 0, 0);
-            in.poseValid = false;
-            near(a.update(withFrame(in, i % 2 == 0 ? 1.4 : -1.4, 100, 0)), 0, 0,
-                    "Camera-only fallback also rejects small alternating frame noise");
-        }
-    }
 
     static void distanceFilter() {
         ShotDistanceFilterV2 f = new ShotDistanceFilterV2();
@@ -574,23 +320,21 @@ public final class V2Regression {
 
     static void sequencer() {
         ShotSequencerV2 s = new ShotSequencerV2();
-        s.update(0, true, false, false, false, false, true, false, 0);
+        s.update(0, true, false, false, false, true, false, 0);
         check(s.phase == ShotSequencerV2.Phase.SPINUP && !s.gateOpen && s.waitingFor.equals("flywheel speed"),
                 "Hold-to-shoot waits for the flywheel with the gate closed");
-        s.update(10, true, false, true, true, true, true, false, 0);
-        s.update(100, true, false, true, true, true, true, false, 0);
+        s.update(10, true, false, true, true, true, false, 0);
+        s.update(100, true, false, true, true, true, false, 0);
         check(s.phase == ShotSequencerV2.Phase.SPINUP, "The flywheel must be stable for 150 ms first");
-        s.update(170, true, false, true, true, false, true, false, 0);
-        check(s.phase == ShotSequencerV2.Phase.SPINUP && s.waitingFor.equals("turret aim"), "Then it waits for aim");
-        s.update(180, true, false, true, true, true, true, false, 0);
+        s.update(180, true, false, true, true, true, false, 0);
         check(s.phase == ShotSequencerV2.Phase.GATE_OPENING && s.gateOpen, "Ready: gate opens");
         check(s.transmissionPower > 0, "Gate opening starts with an outward relief pulse");
-        s.update(290, true, false, true, true, true, true, false, 0);
+        s.update(290, true, false, true, true, true, false, 0);
         check(s.transmissionPower == 0, "After relief, nothing pushes into the moving gate");
-        s.update(440, true, false, true, true, true, true, false, 0);
+        s.update(440, true, false, true, true, true, false, 0);
         check(s.phase == ShotSequencerV2.Phase.FEEDING && s.intakePower == ShotSequencerV2.INWARD_INTAKE
                 && s.transmissionPower == ShotSequencerV2.INWARD_TRANSMISSION, "Then it feeds inward");
-        s.update(450, false, false, true, true, true, true, false, 0);
+        s.update(450, false, false, true, true, true, false, 0);
         check(s.phase == ShotSequencerV2.Phase.IDLE && !s.gateOpen && s.transmissionPower == 0, "Release closes the gate");
 
         // Adjustable reversal (2026-12-04): defaults from Robot.java, feeding waits for it to finish.
@@ -599,42 +343,42 @@ public final class V2Regression {
         near(s.reliefPower, Robot.GATE_RELIEF_POWER, 0, "Reversal power starts at Robot.GATE_RELIEF_POWER");
         check(Robot.GATE_RELIEF_MS == 100 && Robot.GATE_RELIEF_POWER == 1.0, "Default reversal: 100 ms at 1.00 power (team 2026-12-04)");
         s.reliefMs = 400; s.reliefPower = 0.5;
-        s.update(0, true, true, false, true, false, true, false, 0);
+        s.update(0, true, true, false, true, true, false, 0);
         check(s.phase == ShotSequencerV2.Phase.GATE_OPENING, "Force shot opens the gate");
         near(s.transmissionPower, -Math.signum(ShotSequencerV2.INWARD_TRANSMISSION) * 0.5, 1e-12, "Reversal at the tuned power");
-        s.update(300, true, true, false, true, false, true, false, 0);
+        s.update(300, true, true, false, true, true, false, 0);
         check(s.phase == ShotSequencerV2.Phase.GATE_OPENING && s.transmissionPower > 0,
                 "A 400 ms reversal keeps backing off past the 250 ms gate wait");
-        s.update(410, true, true, false, true, false, true, false, 0);
+        s.update(410, true, true, false, true, true, false, 0);
         check(s.phase == ShotSequencerV2.Phase.FEEDING && s.transmissionPower == ShotSequencerV2.INWARD_TRANSMISSION,
                 "Feeding starts only after the reversal ends");
         s = new ShotSequencerV2();
         s.reliefMs = 350;
-        s.update(0, false, false, false, false, false, true, true, -1); // X (manual gate) with intake inward
+        s.update(0, false, false, false, false, true, true, -1); // X (manual gate) with intake inward
         check(s.transmissionPower > 0, "X shooting also starts with the reversal");
-        s.update(300, false, false, false, false, false, true, true, -1);
+        s.update(300, false, false, false, false, true, true, -1);
         check(s.transmissionPower > 0, "...for the whole tuned time");
-        s.update(360, false, false, false, false, false, true, true, -1);
+        s.update(360, false, false, false, false, true, true, -1);
         near(s.transmissionPower, ShotSequencerV2.INWARD_TRANSMISSION, 0, "...then feeds inward");
         near(s.intakePower, -1, 0, "...with the intake inward again once the reversal is over");
 
         // Intake waits for the reversal and the gate (2026-12-05 logs: it squeezed balls and stalled).
         s = new ShotSequencerV2();
-        s.update(0, false, false, false, false, false, true, true, -1);
+        s.update(0, false, false, false, false, true, true, -1);
         near(s.intakePower, 0, 0, "X shooting: intake holds during the reversal");
-        s.update(200, false, false, false, false, false, true, true, -1);
+        s.update(200, false, false, false, false, true, true, -1);
         near(s.intakePower, 0, 0, "X shooting: intake holds until the gate is open (250 ms)");
-        s.update(260, false, false, false, false, false, true, true, -1);
+        s.update(260, false, false, false, false, true, true, -1);
         near(s.intakePower, -1, 0, "X shooting: intake feeds once the gate is open");
         s = new ShotSequencerV2();
-        s.update(0, false, false, false, false, false, true, true, Robot.INTAKE_POWER);
+        s.update(0, false, false, false, false, true, true, Robot.INTAKE_POWER);
         near(s.intakePower, Robot.INTAKE_POWER, 0, "Ejecting (outward) is never held");
         s = new ShotSequencerV2();
-        s.update(0, true, true, false, true, false, true, false, -1);
+        s.update(0, true, true, false, true, true, false, -1);
         near(s.intakePower, 0, 0, "Hold-to-shoot: intake holds while the gate opens");
         ShotSequencerV2.HOLD_INTAKE_WHILE_GATE_OPENS = false;
         s = new ShotSequencerV2();
-        s.update(0, false, false, false, false, false, true, true, -1);
+        s.update(0, false, false, false, false, true, true, -1);
         near(s.intakePower, -1, 0, "Flag off: old behaviour (intake inward during the reversal)");
         ShotSequencerV2.HOLD_INTAKE_WHILE_GATE_OPENS = true;
         near(BioBuzzTeleOpV2.adjustedReliefMs(100, false, true), 125, 0, "Gamepad 2 D-pad up: +25 ms");
@@ -646,21 +390,21 @@ public final class V2Regression {
         near(BioBuzzTeleOpV2.adjustedReliefPower(0.98, false, true), 1.0, 0, "Reversal power clamps at 1.0");
 
         s = new ShotSequencerV2();
-        s.update(0, true, true, false, true, false, true, false, 0);
-        check(s.phase == ShotSequencerV2.Phase.GATE_OPENING, "Force shot skips aim once near speed");
+        s.update(0, true, true, false, true, true, false, 0);
+        check(s.phase == ShotSequencerV2.Phase.GATE_OPENING, "Force shot opens once near speed");
 
         s = new ShotSequencerV2();
-        s.update(0, true, false, true, true, true, false, true, -1);
+        s.update(0, true, false, true, true, false, true, -1);
         check(!s.gateOpen && s.transmissionPower == 0 && s.intakePower == -1, "No gate calibration: no gate, no transmission");
 
         s = new ShotSequencerV2();
-        s.update(0, false, false, false, false, false, true, false, -1);
+        s.update(0, false, false, false, false, true, false, -1);
         check(s.transmissionPower == ShotSequencerV2.INWARD_TRANSMISSION, "Manual intake stacks balls against the closed gate");
-        s.update(10, false, false, false, false, false, true, true, -1);
+        s.update(10, false, false, false, false, true, true, -1);
         check(s.gateOpen && s.transmissionPower > 0, "Manual gate open gets the relief pulse too");
-        s.update(150, false, false, false, false, false, true, true, -1);
+        s.update(150, false, false, false, false, true, true, -1);
         check(s.transmissionPower == 0, "Manual feed waits for the gate to finish moving");
-        s.update(300, false, false, false, false, false, true, true, -1);
+        s.update(300, false, false, false, false, true, true, -1);
         check(s.transmissionPower == ShotSequencerV2.INWARD_TRANSMISSION, "Then driver 1 feeds as before");
     }
 
@@ -677,29 +421,26 @@ public final class V2Regression {
     // ================================================================ early burst end
 
     static void teleOpShooterTune() {
-        double[] applied = new double[4];
         double[] measuredRpm = {3200};
-        double[] commandedVelocity = {0};
+        double[] power = {Double.NaN};
         RobotV2 v2 = new RobotV2();
+        v2.robot.shooterClockMs = () -> 0; // Deterministic controller timing.
+        // Dual-motor change (2026-12-17): the flywheel runs on the software controller; any hub
+        // velocity/PIDF call fails this proxy.
         v2.robot.shooter = (DcMotorEx) Proxy.newProxyInstance(DcMotorEx.class.getClassLoader(),
                 new Class<?>[]{DcMotorEx.class}, (proxy, method, args) -> {
                     if (method.getName().equals("getVelocity")) return measuredRpm[0] * Robot.SHOOTER_TICKS_PER_REV / 60;
-                    if (method.getName().equals("setVelocity")) { commandedVelocity[0] = (double) args[0]; return null; }
-                    if (!method.getName().equals("setVelocityPIDFCoefficients")) {
-                        throw new AssertionError("Unexpected shooter call: " + method.getName());
-                    }
-                    for (int i = 0; i < 4; i++) applied[i] = (double) args[i];
-                    return null;
+                    if (method.getName().equals("setPower")) { power[0] = (double) args[0]; return null; }
+                    throw new AssertionError("Unexpected shooter call: " + method.getName());
                 });
         v2.setShooterTune(BioBuzzTeleOpV2.SHOOTER_P, BioBuzzTeleOpV2.SHOOTER_REFERENCE_F);
-        near(applied[0], Robot.V2_TELEOP_SHOOTER_P, 0, "V2 TeleOp installs its P immediately");
-        near(applied[1], 0, 0, "V2 TeleOp keeps I at zero");
-        near(applied[2], 0, 0, "V2 TeleOp keeps D at zero");
-        near(applied[3], Robot.V2_TELEOP_SHOOTER_F, 0, "Before a voltage reading the measured reference F is applied");
+        near(v2.robot.shooterHubP, Robot.V2_TELEOP_SHOOTER_P, 0, "V2 TeleOp installs its P immediately");
+        near(v2.robot.shooterHubF, Robot.V2_TELEOP_SHOOTER_F, 0, "Before a voltage reading the measured reference F is applied");
         v2.batteryVolts = 12.0;
         v2.setShooterTune(BioBuzzTeleOpV2.SHOOTER_P, BioBuzzTeleOpV2.SHOOTER_REFERENCE_F);
-        near(applied[3], Robot.V2_TELEOP_SHOOTER_F * 13.3 / 12, 1e-9, "Measured TeleOp F is normalized to 13.3 V");
-        near(v2.robot.shooterHubF, applied[3], 1e-9, "The feeding hold uses the same voltage-compensated F as the hub");
+        near(v2.appliedF, Robot.V2_TELEOP_SHOOTER_F * 13.3 / 12, 1e-9, "Measured TeleOp F is normalized to 13.3 V");
+        near(v2.robot.shooterHubF, v2.appliedF, 1e-9, "The controller uses the same voltage-compensated F");
+        near(v2.robot.batteryVolts, 12.0, 0, "...and the battery reading (kS compensation)");
         near(v2.robot.shooterHubP, Robot.V2_TELEOP_SHOOTER_P, 0, "...and the same P");
         near(Robot.SHOOTER_P, 320, 0, "AutoPath shooter P (team-tuned 2026-12-03 for the heavier flywheel)");
         near(Robot.SHOOTER_F, 11.9598, 0, "AutoPath shooter F (team-tuned 2026-12-03 for the heavier flywheel)");
@@ -745,9 +486,12 @@ public final class V2Regression {
         check(!v2.robot.feedShouldWait(), "A disabled shooter never holds the feed");
         for (double[] point : new double[][]{{1.43,3025},{1.58,3100},{1.95,3235},{1.605,3117.5}}) {
             v2.shotDistanceM = point[0];
+            measuredRpm[0] = point[1];
             v2.runShooter(true, 0, Double.NaN);
-            near(commandedVelocity[0], point[1] * Robot.SHOOTER_TICKS_PER_REV / 60, 1e-8,
-                    "V2 sends the shared calibrated/interpolated RPM to the motor");
+            near(v2.robot.flywheel.targetRpm, point[1], 1e-8,
+                    "V2 sends the shared calibrated/interpolated RPM to the flywheel controller");
+            near(power[0], FlywheelController.feedforward(point[1], v2.robot.shooterHubF, 0), 1e-9,
+                    "...which holds the motor at the feedforward once at speed");
         }
         v2.runShooter(true, 1, Double.NaN);
         near(v2.commandedRpm(), 3118.5, 1e-8, "Fine calibration trim still adds to the new table");
@@ -787,31 +531,31 @@ public final class V2Regression {
 
     static void preciseSpeedReadiness() {
         ShotSequencerV2 s = new ShotSequencerV2();
-        s.update(0, false, false, true, true, true, true, false, 0);
-        s.update(75, false, false, true, true, true, true, false, 0);
+        s.update(0, false, false, true, true, true, false, 0);
+        s.update(75, false, false, true, true, true, false, 0);
         check(!s.speedStable, "A brief visit to the RPM band is not stable");
-        s.update(150, false, false, true, true, true, true, false, 0);
-        check(s.speedStable && s.ready, "150 ms continuously in band is ready when aimed");
+        s.update(150, false, false, true, true, true, false, 0);
+        check(s.speedStable && s.ready, "150 ms continuously in band is ready");
         s.resetSpeedReadiness();
-        s.update(160, false, false, true, true, true, true, false, 0);
+        s.update(160, false, false, true, true, true, false, 0);
         check(!s.speedStable, "A 1-RPM setpoint edit must requalify readiness");
-        s.update(310, false, false, true, true, true, true, false, 0);
+        s.update(310, false, false, true, true, true, false, 0);
         check(s.speedStable, "The edited target gets its own stable interval");
-        s.update(320, false, false, false, true, true, true, true, -1);
+        s.update(320, false, false, false, true, true, true, -1);
         check(!s.speedStable && s.gateOpen, "Leaving the band resets readiness without blocking manual X");
-        s.update(580, false, false, false, true, true, true, true, -1);
+        s.update(580, false, false, false, true, true, true, -1);
         near(s.transmissionPower, ShotSequencerV2.INWARD_TRANSMISSION, 0,
                 "Manual feed remains available outside the calibration band");
         s = new ShotSequencerV2();
-        s.update(0, false, false, true, true, true, true, false, 0);
-        s.update(500, false, false, true, true, true, true, false, 0);
+        s.update(0, false, false, true, true, true, false, 0);
+        s.update(500, false, false, true, true, true, false, 0);
         check(!s.speedStable, "A long gap between samples cannot claim continuous speed stability");
     }
 
     static final class FakeHardware implements BioBuzzAutoMechanisms.Hardware {
         boolean feeding, finished;
         @Override public BioBuzzAutoMechanisms.Observation observe() {
-            return new BioBuzzAutoMechanisms.Observation(false, 0, 0, true);
+            return new BioBuzzAutoMechanisms.Observation(false, 0, true);
         }
         @Override public void control(BioBuzzAutoMechanisms.Kind request) {
             feeding = request == BioBuzzAutoMechanisms.Kind.SHOOT;
@@ -856,123 +600,28 @@ public final class V2Regression {
         check(!plain.burstFinishedEarly(4), "The original adapter keeps the full timed burst");
     }
 
-    /** TeleOp 2026-11-14: the turret aims only from odometry at a fixed CELL position. */
-    static void odometryOnlyAim() {
-        FieldAimV2.TURRET_OFFSET_FORWARD_IN = org.firstinspires.ftc.teamcode.FieldGeometry.turretForwardOffsetIn();
+    /** Field geometry, HIVE CELL selection with hysteresis, and odometry shot distance fallback. */
+    static void fieldGeometryAndCellChoice() {
         double hx = RobotV2.hiveXIn(), farY = RobotV2.cellYIn(true);
         near(RobotV2.fieldCenterIn(), 70.5, 1e-9, "Field center for a 141 in field");
         near(hx - RobotV2.fieldCenterIn(), -12.75 + org.firstinspires.ftc.teamcode.FieldGeometry.HIVE_X_MEASURED_OFFSET_IN, 1e-9,
                 "Our HIVE is half of the official 25.5 in from center, on the -x side, plus the measured x correction");
         near(hx, 56.3, 0.05, "Measured 2026-11-28: our HIVE (far tags' center) at x = 56.3");
         near(farY - RobotV2.cellYIn(false), 18.84, 1e-9, "The two CELLS are the official 18.84 in apart");
-        FieldAimV2 a = aim();
-        a.setFieldTarget(hx, farY);
-        check(a.odometryOnly && a.targetConfirmed() && !a.targetIsGuess(), "A fixed field target is set");
-        double x = 59.3283, y = 124.8302; // Spot 2, facing the far wall.
-        double ty = y + FieldAimV2.TURRET_OFFSET_FORWARD_IN; // Turret axis 2.70 in behind center (facing +y).
-        double bearing = Math.toDegrees(Math.atan2(farY - ty, hx - x));
-        double expected = 90 - bearing; // Clockwise from the robot front.
-        check(Math.abs(Math.abs(expected) - 180) < 8, "From spot 2 our far CELL is almost straight behind: " + expected);
-        FieldAimV2.Inputs in = pose(expected, x, y, 90);
-        in.minDeg = Robot.TURRET_MIN_DEG + RobotV2.TURRET_ZERO_DIRECTION_DEG;
-        in.maxDeg = Robot.TURRET_MAX_DEG + RobotV2.TURRET_ZERO_DIRECTION_DEG;
-        in.cameraUsable = false;
-        a.update(in);
-        near(a.goalDeg, expected, 1e-6, "Goal = bearing to the fixed CELL from the odometry pose");
-        check(a.state.startsWith("ODOMETRY"), "State reports odometry aiming: " + a.state);
-        check(a.aimed(expected), "Aimed needs no camera confirmation in odometry-only mode");
-        FieldAimV2.FIXED_AIM_TRIM_DEG = -3;
-        a.update(in);
-        near(a.goalDeg, expected - 3, 1e-6, "FIXED_AIM_TRIM_DEG = -3 aims 3 deg further left (counterclockwise)");
-        FieldAimV2.FIXED_AIM_TRIM_DEG = 0;
-        a.update(in);
-        check(!a.aimed(expected + 10), "Off by 10 deg is not aimed");
-        FieldAimV2.Inputs cam = withFrame(pose(expected, x, y, 90), 25, 60, 0);
-        cam.minDeg = in.minDeg; cam.maxDeg = in.maxDeg;
-        a.update(cam);
-        near(a.targetX(), hx, 1e-9, "Camera frames never move the odometry target (x)");
-        near(a.targetY(), farY, 1e-9, "Camera frames never move the odometry target (y)");
-        near(a.goalDeg, expected, 1e-6, "Camera error does not change the odometry goal");
-        T[0] += 20000;
-        a.update(in);
-        check(a.state.startsWith("ODOMETRY"), "No search without the camera: " + a.state);
-
-        // Vision lock (2026-11-29): tags of the aimed CELL in view -> the camera centers the turret.
-        a.visionLock = true;
-        FieldAimV2.Inputs lk = withFrame(pose(expected, x, y, 90), 2, Double.NaN, 0);
-        lk.minDeg = in.minDeg; lk.maxDeg = in.maxDeg;
-        a.update(lk);
-        check(a.state.startsWith("VISION LOCK") && a.visionLocked(), "Tags in view: vision lock: " + a.state);
-        near(a.goalDeg, expected + 2, 1e-6, "Locked: the goal centers the tags (camera says 2 deg clockwise)");
-        check(a.aimed(expected + 2), "Aimed counts while vision-locked");
-        T[0] += 100;
-        a.update(in);
-        check(a.state.startsWith("VISION LOCK"), "A short dropout keeps the lock (held 300 ms)");
-        near(a.goalDeg, expected + 2, 1e-3, "...and keeps the camera's aim point from odometry");
-        T[0] += 300;
-        a.update(in);
-        check(a.state.equals("VISION LOCK HELD") && a.visionLocked(),
-                "Tags gone but the robot has not moved: the camera aim is held (no mid-volley swing): " + a.state);
-        near(a.goalDeg, expected + 2, 1e-3, "...still on the camera's aim point");
-        T[0] += 5000;
-        a.update(in);
-        check(a.state.equals("VISION LOCK HELD"), "Held for as long as the robot stays still: " + a.state);
-        FieldAimV2.Inputs nudge = pose(expected + 2, x + 0.5, y, 90.5);
-        nudge.minDeg = in.minDeg; nudge.maxDeg = in.maxDeg; nudge.cameraUsable = false;
-        a.update(nudge);
-        check(a.visionLocked(), "Half an inch / half a degree of shuffle keeps the hold: " + a.state);
-        FieldAimV2.Inputs moved = pose(expected + 2, x + 2, y, 90);
-        moved.minDeg = in.minDeg; moved.maxDeg = in.maxDeg; moved.cameraUsable = false;
-        a.update(moved);
-        check(a.state.startsWith("ODOMETRY") && !a.visionLocked(), "Tags gone and the robot moved 2 in: back to odometry: " + a.state);
-        a.update(in);
-        check(a.state.startsWith("ODOMETRY"), "A dropped lock stays dropped: " + a.state);
-        near(a.goalDeg, expected, 1e-6, "...aiming at the fixed CELL again");
-        FieldAimV2.VISION_LOCK_HOLD_WHILE_STILL = false;
-        try {
-            a.update(lk);
-            T[0] += 400;
-            a.update(in);
-            check(a.state.startsWith("ODOMETRY"), "VISION_LOCK_HOLD_WHILE_STILL=false: the old 300 ms release: " + a.state);
-        } finally { FieldAimV2.VISION_LOCK_HOLD_WHILE_STILL = true; }
-        near(a.targetX(), hx, 1e-9, "The fixed CELL target is restored (x)");
-        FieldAimV2.Inputs j1 = withFrame(pose(expected, x, y, 90), 6, Double.NaN, 0);
-        j1.minDeg = in.minDeg; j1.maxDeg = in.maxDeg;
-        a.update(j1);
-        near(a.goalDeg, expected, 1e-6, "A 6 deg disagreement waits for a second frame (one bad frame cannot jerk the turret)");
-        T[0] += 30;
-        FieldAimV2.Inputs j2 = withFrame(pose(expected, x, y, 90), 6, Double.NaN, 0);
-        j2.minDeg = in.minDeg; j2.maxDeg = in.maxDeg;
-        a.update(j2);
-        near(a.goalDeg, expected + 6, 0.05, "...and locks on once two frames agree");
-        a.setFieldTarget(hx, farY);
-        a.update(in);
-        check(a.state.startsWith("ODOMETRY"), "A CELL switch starts from odometry");
-        a.visionLock = false;
-        a.clearTarget();
-        check(a.hasTarget() && a.targetX() == hx, "Re-zero keeps the fixed target");
-        FieldAimV2.Inputs blind = pose(10, Double.NaN, Double.NaN, Double.NaN);
-        blind.poseValid = false;
-        near(a.update(blind), 0, 0, "Without odometry the turret holds still");
-        check(a.state.equals("NO ODOMETRY: HOLD") && !a.aimed(10), "...and is not aimed");
-        near(RobotV2.TURRET_ZERO_DIRECTION_DEG, 180, 0, "TeleOp turret zero points backward, like AutoPath");
 
         // The CELL on the robot's half: START half -> near CELL, far half -> far CELL, with hysteresis.
         for (Robot.Alliance alliance : Robot.Alliance.values()) {
             RobotV2 v2 = new RobotV2();
-            v2.odometryAim = true;
             v2.setPose(54.67, 8.16, Math.toRadians(270), 0, true); // AutoPath START
             v2.setAlliance(alliance);
             v2.chooseAimCell();
-            check(!v2.aimFarCell && v2.aim.targetY() == RobotV2.cellYIn(false) && v2.aim.targetX() == hx,
-                    alliance + ": in the START half the turret aims at the near CELL of our HIVE");
+            check(!v2.aimFarCell, alliance + ": in the START half distance targets the near CELL of our HIVE");
             v2.setPose(59.3, RobotV2.fieldCenterIn() + 2, Math.toRadians(90), 0, true);
             v2.chooseAimCell();
             check(!v2.aimFarCell, alliance + ": just past the center line it does not flicker to the far CELL");
             v2.setPose(59.3, 124.8, Math.toRadians(90), 0, true); // Spot 2
             v2.chooseAimCell();
-            check(v2.aimFarCell && v2.aim.targetY() == RobotV2.cellYIn(true) && v2.aim.targetX() == hx,
-                    alliance + ": in the far half it aims at the far CELL");
+            check(v2.aimFarCell, alliance + ": in the far half it targets the far CELL");
             v2.setPose(59.3, RobotV2.fieldCenterIn() - 2, Math.toRadians(90), 0, true);
             v2.chooseAimCell();
             check(v2.aimFarCell, alliance + ": hysteresis keeps the far CELL just past center");
@@ -980,6 +629,20 @@ public final class V2Regression {
             v2.chooseAimCell();
             check(!v2.aimFarCell, alliance + ": back in the START half it returns to the near CELL");
         }
+
+        // Shot distance: the RPM table uses the Limelight straight-line distance; the odometry fallback
+        // converts the floor range with the tag height above the camera, learned on the field.
+        org.firstinspires.ftc.teamcode.FieldGeometry.resetLearnedShotHeight();
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotHeightIn(),
+                org.firstinspires.ftc.teamcode.FieldGeometry.SHOT_HEIGHT_IN, 0, "Before learning, the default height is used");
+        double floor = 60, height = 45, straight = Math.hypot(floor, height) * 0.0254;
+        for (int i = 0; i < 40; i++) org.firstinspires.ftc.teamcode.FieldGeometry.learnShotHeight(straight, floor);
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotHeightIn(), 45, 0.01, "The tag height above the camera is learned");
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotDistanceM(floor), straight, 1e-6,
+                "The odometry fallback then matches the camera's straight-line distance");
+        org.firstinspires.ftc.teamcode.FieldGeometry.learnShotHeight(0.5, 60); // camera closer than the floor range: bad
+        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotHeightIn(), 45, 0.01, "Impossible samples are ignored");
+        org.firstinspires.ftc.teamcode.FieldGeometry.resetLearnedShotHeight();
     }
 
     /** Right stick click re-localizes at the field corner next to the parking zone. */
@@ -999,19 +662,6 @@ public final class V2Regression {
         check(RobotV2.relocalizeRefusal(Double.NaN, Double.NaN, Double.NaN, false) != null, "NaN inputs are refused");
         near(RobotV2.RELOCALIZE_MAX_ERROR_IN, 36, 0, "One click still needs odometry within 36 in (stray clicks at the FLOWER do nothing)");
         near(RobotV2.RELOCALIZE_CONFIRM_MS, 2000, 0, "Second click within 2 s");
-        // A pose jump must not look like chassis motion to the turret.
-        FieldAimV2 jumpAim = aim();
-        jumpAim.setFieldTarget(56.3, 80);
-        for (int i = 0; i < 10; i++) { T[0] += 20; jumpAim.update(pose(180, 30, 100, 90)); }
-        jumpAim.poseJumped();
-        T[0] += 20;
-        jumpAim.update(pose(180, 8.8, 132.7, 90));
-        check(jumpAim.chassisVxInS == 0 && jumpAim.chassisVyInS == 0, "After a re-localize the pose jump is not read as chassis velocity");
-        T[0] += 20;
-        jumpAim.update(pose(180, 8.8, 132.7, 90));
-        T[0] += 80;
-        jumpAim.update(pose(180, 8.8, 132.7, 90));
-        near(jumpAim.chassisVxInS, 0, 1e-9, "Velocity is measured again from the new pose");
         double[] blue = RobotV2.parkCornerPose(Robot.Alliance.BLUE, Math.toRadians(93));
         near(blue[0], wid / 2, 1e-9, "Corner x: half the robot width from the x=0 wall (facing the far wall)");
         near(blue[1], f - len / 2, 1e-9, "Corner y: half the robot length from the far wall");
@@ -1028,154 +678,5 @@ public final class V2Regression {
                         > org.firstinspires.ftc.teamcode.FieldGeometry.RELOCALIZE_MAX_HEADING_ERROR_DEG,
                 "...so a re-localize facing along the wall is refused");
         check(Math.hypot(blue[0] - 15.7092, blue[1] - 122.0158) < 20, "The corner is next to the AutoPath park point");
-    }
-
-    /** TeleOp inherits AutoPath's turret zero (pointing backward) in the same power session. */
-    static void carriedTurretZero() {
-        Integer saved = Robot.carriedTurretReferenceTicks;
-        try {
-            Robot.carriedTurretReferenceTicks = null;
-            Robot fresh = new Robot();
-            check(!fresh.adoptCarriedTurretReference(), "No AutoPath this session: keep the INIT position as zero");
-            Robot.carriedTurretReferenceTicks = 123;
-            Robot teleOp = new Robot();
-            check(teleOp.adoptCarriedTurretReference() && teleOp.turretReferenceTicks() == 123,
-                    "After AutoPath, TeleOp measures the turret from AutoPath's zero");
-            Robot auto = new Robot();
-            auto.adoptCarriedTurretReference();
-            Robot.carriedTurretReferenceTicks = null;
-            auto.carryTurretReference();
-            check(Robot.carriedTurretReferenceTicks == 123, "AutoPath START hands its zero on");
-        } finally {
-            Robot.carriedTurretReferenceTicks = saved;
-        }
-    }
-
-    /** Camera drift correction: bearings to a CELL pull a drifted odometry pose back to truth. */
-    static void cameraDriftCorrection() {
-        org.firstinspires.ftc.teamcode.CameraPoseCorrector c = new org.firstinspires.ftc.teamcode.CameraPoseCorrector();
-        double cx = org.firstinspires.ftc.teamcode.FieldGeometry.hiveXIn();
-        double cy = org.firstinspires.ftc.teamcode.FieldGeometry.cellYIn(true);
-        double off = FieldAimV2.TURRET_OFFSET_FORWARD_IN;
-        // True poses (robot facing 90) at a few far-half spots; odometry has drifted +6 in x, -4 in y.
-        double[][] truth = {{59, 125}, {45, 118}, {70, 110}, {40, 128}, {62, 120}};
-        double driftX = 6, driftY = -4;
-        for (int pass = 0; pass < 6; pass++) {
-            for (double[] t : truth) {
-                double h = Math.PI / 2;
-                double tx = t[0] + off * Math.cos(h), ty = t[1] + off * Math.sin(h);
-                double rel = Math.atan2(cy - ty, cx - tx) - h;          // true bearing (CCW from front)
-                double turret = 150;                                     // turret angle, clockwise
-                double tagOffset = -Math.toDegrees(rel) - turret;        // what the camera reports (cw)
-                c.predict(10, 0.5);
-                c.addBearing(t[0] + driftX, t[1] + driftY, h, turret, tagOffset, off, cx, cy);
-            }
-        }
-        near(c.x(truth[0][0] + driftX), truth[0][0], 1.0, "Camera bearings pull the drifted x back (" + c.dxIn() + ")");
-        near(c.y(truth[0][1] + driftY), truth[0][1], 1.0, "...and y (" + c.dyIn() + ")");
-        near(c.dHeadingDeg(), 0, 1.5, "No real heading drift: heading correction stays small");
-        for (double[] t : truth) { // What matters for the turret: the aim direction from each spot.
-            double h = c.heading(Math.PI / 2);
-            double px = c.x(t[0] + driftX) + off * Math.cos(h), py = c.y(t[1] + driftY) + off * Math.sin(h);
-            double aimed = Math.atan2(cy - py, cx - px) - h;
-            double tx = t[0] + off * Math.cos(Math.PI / 2), ty = t[1] + off * Math.sin(Math.PI / 2);
-            double truthAim = Math.atan2(cy - ty, cx - tx) - Math.PI / 2;
-            near(Math.toDegrees(Math.atan2(Math.sin(aimed - truthAim), Math.cos(aimed - truthAim))), 0, 0.5,
-                    "After correction the turret aim from (" + t[0] + ", " + t[1] + ") is within 0.5 deg");
-        }
-        check(c.fixes == 30 && c.rejected == 0, "All consistent frames were used");
-        // A wildly wrong frame (e.g. the other CELL) is rejected.
-        int before = c.fixes;
-        double ty0 = 125 + off, rel0 = Math.atan2(cy - ty0, cx - 59) - Math.PI / 2;
-        c.addBearing(59 + driftX, 125 + driftY, Math.PI / 2, 150, -Math.toDegrees(rel0) - 150 + 25, off, cx, cy);
-        check(c.fixes == before && c.rejected == 1, "A frame 25 deg off is rejected, not blended in");
-        // Gates.
-        check(org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 10, 50), "Slow and recent: fix allowed");
-        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(40, 10, 10, 50), "Driving fast: no fix");
-        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 200, 50), "Turret slewing: no fix");
-        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 10, 400), "Old frame: no fix");
-        // CELL mapping: audience at the far wall.
-        for (int id = 30; id <= 45; id++) {
-            boolean far = (id >= 30 && id <= 33) || (id >= 38 && id <= 41);
-            check(org.firstinspires.ftc.teamcode.CameraPoseCorrector.clusterIsFarCell(id) == far,
-                    "Tag " + id + (far ? " is on the far CELL" : " is on the START-side CELL")
-                            + " (low-id cluster = far for both alliances; red verified from the 2026-12-06 match logs)");
-        }
-        check(RobotV2.clusterTagId(HiveTargetV2.Cell.LOW_IDS, Robot.Alliance.BLUE) == 38
-                && RobotV2.clusterTagId(HiveTargetV2.Cell.HIGH_IDS, Robot.Alliance.RED) == 34, "V2 cluster -> tag id mapping");
-        c.reset();
-        near(c.dxIn(), 0, 0, "Re-localize clears the camera correction");
-
-        // Drift recovery (2026-12-04): odometry heading 15 deg off after a fast spin. Every frame is
-        // >12 deg off, so each was rejected forever; now 15 agreeing steady frames re-centre the filter.
-        org.firstinspires.ftc.teamcode.CameraPoseCorrector d = new org.firstinspires.ftc.teamcode.CameraPoseCorrector();
-        double trueH = Math.PI / 2, drift = Math.toRadians(15), sx = 59, sy = 125;
-        double stx = sx + off * Math.cos(trueH), sty = sy + off * Math.sin(trueH);
-        double trueRel = Math.atan2(cy - sty, cx - stx) - trueH;
-        double sTurret = 150, sTag = -Math.toDegrees(trueRel) - sTurret;
-        int n = org.firstinspires.ftc.teamcode.CameraPoseCorrector.RECOVER_FRAMES;
-        for (int i = 0; i < n - 1; i++) d.addBearing(sx, sy, trueH + drift, sTurret, sTag, off, cx, cy);
-        check(d.fixes == 0 && d.rejected == n - 1 && d.recoveries == 0,
-                "Fewer than " + n + " agreeing far-off frames are still rejected (" + d.rejected + ")");
-        d.addBearing(sx, sy, trueH + drift, sTurret, sTag, off, cx, cy);
-        check(d.recoveries == 1 && d.fixes == 1, "Frame " + n + " agrees with the rest: the filter re-centres (" + d.status + ")");
-        for (int i = 0; i < 10; i++) d.addBearing(sx, sy, trueH + drift, sTurret, sTag, off, cx, cy);
-        check(d.fixes == 11 && d.recoveries == 1, "After re-centring, the same frames are accepted normally");
-        near(d.lastInnovationDeg, 0, 0.5, "...and agree with the corrected pose (" + d.lastInnovationDeg + " deg)");
-        double ch = d.heading(trueH + drift);
-        double cpx = d.x(sx) + off * Math.cos(ch), cpy = d.y(sy) + off * Math.sin(ch);
-        double fixedRel = Math.atan2(cy - cpy, cx - cpx) - ch;
-        near(Math.toDegrees(Math.atan2(Math.sin(fixedRel - trueRel), Math.cos(fixedRel - trueRel))), 0, 0.5,
-                "The corrected odometry aims where the camera sees the CELL again");
-        // Frames that are far off but disagree with each other (glitches) never re-centre.
-        org.firstinspires.ftc.teamcode.CameraPoseCorrector g = new org.firstinspires.ftc.teamcode.CameraPoseCorrector();
-        for (int i = 0; i < 4 * n; i++) {
-            g.addBearing(sx, sy, trueH, sTurret, sTag + (i % 2 == 0 ? 20 : -20), off, cx, cy);
-        }
-        check(g.recoveries == 0 && g.fixes == 0, "Alternating +/-20 deg glitches never re-centre the filter");
-        org.firstinspires.ftc.teamcode.CameraPoseCorrector.RECOVER_FROM_DRIFT = false;
-        try {
-            org.firstinspires.ftc.teamcode.CameraPoseCorrector off2 = new org.firstinspires.ftc.teamcode.CameraPoseCorrector();
-            for (int i = 0; i < 3 * n; i++) off2.addBearing(sx, sy, trueH + drift, sTurret, sTag, off, cx, cy);
-            check(off2.recoveries == 0 && off2.fixes == 0, "RECOVER_FROM_DRIFT=false: the old reject-forever behaviour");
-        } finally { org.firstinspires.ftc.teamcode.CameraPoseCorrector.RECOVER_FROM_DRIFT = true; }
-
-        // Measured tag layout (2026-11-28 camera log): the far tags sit in a 9 in row, so the landmark
-        // is where the VISIBLE tags are, not the CELL center.
-        double[] t41 = org.firstinspires.ftc.teamcode.FieldGeometry.tagLandmarkIn(new int[]{41}, true);
-        near(t41[0], 51.8, 0.05, "Tag 41 alone: landmark at its own x (51.8), not the CELL center");
-        near(t41[1], 85.1, 0.05, "...on the tag row at y = 85.1");
-        double[] all = org.firstinspires.ftc.teamcode.FieldGeometry.tagLandmarkIn(new int[]{38, 39, 40, 41}, true);
-        near(all[0], 56.3, 0.05, "All four far tags: their center x (56.3)");
-        check(org.firstinspires.ftc.teamcode.FieldGeometry.tagLandmarkIn(new int[]{44, 45}, false) == null,
-                "A partial view of an unmeasured cluster gives no fix (would bias up to 4.5 in)");
-        double[] start = org.firstinspires.ftc.teamcode.FieldGeometry.tagLandmarkIn(new int[]{42, 43, 44, 45}, false);
-        near(start[1], 70.5 - 14.6, 1e-9, "All four START-side tags: the mirrored tag row center");
-        // The field case: re-localized pose is right, only tag 41 visible. The old CELL-center landmark
-        // pulled the pose several inches; the measured landmark leaves it alone.
-        org.firstinspires.ftc.teamcode.CameraPoseCorrector c2 = new org.firstinspires.ftc.teamcode.CameraPoseCorrector();
-        for (int i = 0; i < 40; i++) {
-            double h = Math.PI / 2, px = 25.8 + off * Math.cos(h), py = 128.8 + off * Math.sin(h);
-            double rel = Math.atan2(t41[1] - py, t41[0] - px) - h;
-            c2.addBearing(25.8, 128.8, h, 144, -Math.toDegrees(rel) - 144, off, t41[0], t41[1]);
-        }
-        check(Math.hypot(c2.dxIn(), c2.dyIn()) < 0.1, "One visible tag on a correct pose: no false correction ("
-                + c2.dxIn() + ", " + c2.dyIn() + ")");
-        check(!org.firstinspires.ftc.teamcode.CameraPoseCorrector.steadyEnough(5, 10, 85, 50),
-                "Turret at 85 deg/s (a 4+ deg error with camera latency): no fix");
-
-        // Shot distance: the RPM table uses the Limelight straight-line distance; the odometry fallback
-        // converts the floor range with the tag height above the camera, learned on the field.
-        org.firstinspires.ftc.teamcode.FieldGeometry.resetLearnedShotHeight();
-        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotHeightIn(),
-                org.firstinspires.ftc.teamcode.FieldGeometry.SHOT_HEIGHT_IN, 0, "Before learning, the default height is used");
-        double floor = 60, height = 45, straight = Math.hypot(floor, height) * 0.0254;
-        for (int i = 0; i < 40; i++) org.firstinspires.ftc.teamcode.FieldGeometry.learnShotHeight(straight, floor);
-        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotHeightIn(), 45, 0.01, "The tag height above the camera is learned");
-        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotDistanceM(floor), straight, 1e-6,
-                "The odometry fallback then matches the camera's straight-line distance");
-        org.firstinspires.ftc.teamcode.FieldGeometry.learnShotHeight(0.5, 60); // camera closer than the floor range: bad
-        near(org.firstinspires.ftc.teamcode.FieldGeometry.shotHeightIn(), 45, 0.01, "Impossible samples are ignored");
-        org.firstinspires.ftc.teamcode.FieldGeometry.resetLearnedShotHeight();
     }
 }

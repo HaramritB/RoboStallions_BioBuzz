@@ -15,8 +15,6 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
  *   A                            shooter on / off (starts at 1000 rpm)
  *   Dpad up / down               shooter target +/- 250 rpm
  *   Right stick button           shooter target: POLLEN rpm <-> NECTAR rpm from Robot.java
- *   Dpad right / left (hold)     turret right / left (soft limits +/-150 deg from where it started)
- *   Left stick button            turret auto-aim on / off (needs the Limelight)
  *   X / B                        nudge gate +/-0.002 inside saved calibration limits
  *   Hold Y                       the real competition shot sequence (needs the Limelight + tag)
  *   Back                         WHEEL TEST mode on / off. In it, hold X / Y / A / B to spin ONE
@@ -28,7 +26,6 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 public class RobotTest extends LinearOpMode {
 
     static final double WHEEL_TEST_POWER = 0.3;
-    static final double TURRET_TEST_POWER = 0.3;
     static final double STICK_DEADBAND = 0.1;
     static final double RPM_STEP = 250;
     static final double MAX_RPM = 6000;
@@ -37,7 +34,6 @@ public class RobotTest extends LinearOpMode {
     public void runOpMode() {
         Robot robot = new Robot();
         robot.init(hardwareMap, false);
-        robot.zeroTurret();     // doesn't move it; wherever the turret is now becomes 0 deg
 
         boolean wheelTestMode = false;
         boolean testShooterOn = false;
@@ -45,7 +41,6 @@ public class RobotTest extends LinearOpMode {
         double[] calibratedRpms = Robot.shooterCalibrationRpms();
         int calibratedPreset = -1;
         double peakRpm = 0;
-        boolean autoAim = false;
         boolean wasRunningSequence = false;
 
         telemetry.addLine("Nothing moves until you press a button. Everything is on gamepad1.");
@@ -77,12 +72,6 @@ public class RobotTest extends LinearOpMode {
             } else {
                 robot.drive(-gamepad1.left_stick_y, gamepad1.left_stick_x, gamepad1.right_stick_x);
             }
-
-            // ---------------- Turret ----------------
-            if (gamepad1.leftStickButtonWasPressed()) autoAim = !autoAim;
-            if (gamepad1.dpad_right) robot.aimTurret(false, TURRET_TEST_POWER);
-            else if (gamepad1.dpad_left) robot.aimTurret(false, -TURRET_TEST_POWER);
-            else robot.aimTurret(autoAim, 0);
 
             // ---------------- Shooter settings ----------------
             if (aPressed && !wheelTestMode) {
@@ -122,7 +111,7 @@ public class RobotTest extends LinearOpMode {
                 }
 
                 if (testShooterOn) robot.setShooterRpm(testRpm);
-                else robot.shooter.setPower(0);
+                else robot.stopShooterMotors();
 
                 robot.intake.setPower(intakePower);
                 double transmissionPower = 0;
@@ -157,10 +146,6 @@ public class RobotTest extends LinearOpMode {
             }
             telemetry.addData("Actual", "%.0f rpm   peak %.0f   power %.2f", rpm, peakRpm,
                     robot.shooter.getPower());
-
-            telemetry.addLine("--- Turret ---");
-            telemetry.addData("Angle", "%.1f deg   %s   power %.2f", robot.turretDegrees(),
-                    autoAim ? "AUTO-AIM" : "manual", robot.turret.getPower());
 
             telemetry.addLine("--- Gate (torqueservo1) ---");
             if (runSequence) {

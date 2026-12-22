@@ -73,11 +73,6 @@ public final class AutoPathRegression {
                 || Math.abs(ParkAuto.START.heading() - corner[2]) > 1e-9 || ParkAuto.PARK != AutoPath.POINT_14) {
             throw new AssertionError("Park Auto starts at the re-localize corner and ends on AutoPath's park spot");
         }
-        Integer carried = Robot.carriedTurretReferenceTicks;
-        Robot.carriedTurretReferenceTicks = 123;
-        ParkAuto.carryTurretZero(null);
-        if (Robot.carriedTurretReferenceTicks != 123) throw new AssertionError("No turret motor leaves the carried zero alone");
-        Robot.carriedTurretReferenceTicks = carried;
         checkVolley3Plan();
         if (!org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.SHOOTER_VOLTAGE_COMPENSATION
                 || org.firstinspires.ftc.teamcode.autonomous.BioBuzzAutoConfig.SHOOT_READY_RPM_TOLERANCE != 65.0) {
@@ -95,36 +90,7 @@ public final class AutoPathRegression {
                 (15.5231 + 2 * 96.4996 + 124.8302) / 4);
         checkFlowerExit(false);
         checkFlowerExit(true);
-        checkAutoTurretSearch();
         System.out.println("Passed eight-path geometry (park), Park Auto, FLOWER shuffle, headings, speed, pauses, FLOWER recovery, and registration checks.");
-    }
-
-    /** AutoPath's turret sweeps whenever the tag is lost, even though the heading is known. */
-    private static void checkAutoTurretSearch() {
-        double[] now = {0};
-        Robot.TurretAimController aim = new Robot.TurretAimController(
-                Robot.TURRET_MIN_DEG, Robot.TURRET_MAX_DEG, () -> now[0], new Robot.TurretGains());
-        double held = aim.update(0, false, Double.NaN, 0, true, 90, 0, 0, 0);
-        if (held != 0) throw new AssertionError("Default (TeleOp) turret holds its start direction, no sweep");
-        Robot.TurretAimController auto = new Robot.TurretAimController(
-                Robot.TURRET_MIN_DEG, Robot.TURRET_MAX_DEG, () -> now[0], new Robot.TurretGains());
-        auto.searchWhenTagLost = true;
-        if (Math.abs(auto.update(0, false, Double.NaN, 0, true, 90, 0, 0, 0)) < Robot.TURRET_SEARCH_POWER - 1e-9) {
-            throw new AssertionError("Autonomous turret must sweep for the HIVE before the first tag");
-        }
-        now[0] = 100;
-        if (auto.update(20, true, 10, 1, true, 90, 0, 0, 0) <= 0) {
-            throw new AssertionError("A seen tag to the right must be tracked");
-        }
-        now[0] = 300; // Brief dropout: keep reacquiring the last tag.
-        if (auto.update(25, false, Double.NaN, 1, true, 90, 0, 0, 0) <= 0) {
-            throw new AssertionError("A brief tag dropout keeps tracking toward the last tag");
-        }
-        now[0] = 5000; // Tag gone (e.g. robot drove to the 2nd shooting spot): sweep to find it again.
-        double after = auto.update(30, false, Double.NaN, 1, true, 90, 0, 0, 0);
-        if (Math.abs(Math.abs(after) - Robot.TURRET_SEARCH_POWER) > 1e-9) {
-            throw new AssertionError("Once the tag is lost, AutoPath's turret sweeps instead of holding a stale bearing");
-        }
     }
 
     private static void checkVolley3Plan() {

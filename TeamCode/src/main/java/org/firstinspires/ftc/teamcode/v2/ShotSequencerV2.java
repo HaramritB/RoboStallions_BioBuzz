@@ -6,10 +6,10 @@ import org.firstinspires.ftc.teamcode.Robot;
  * TeleOp gate + feed logic.
  *
  * Hold-to-shoot runs the same sequence Auto already uses on the field: wait until the flywheel has
- * been at speed for a moment and the turret is aimed, briefly back the transmission off so the
- * packed balls stop loading the gate, open the gate, wait for it to travel, then feed inward
- * until the button is released. The original TeleOp had none of this: the operator toggled the
- * gate by hand and driver 1 had to hold intake to push balls through.
+ * been at speed for a moment, briefly back the transmission off so the packed balls stop loading
+ * the gate, open the gate, wait for it to travel, then feed inward until the button is released.
+ * The original TeleOp had none of this: the operator toggled the gate by hand and driver 1 had to
+ * hold intake to push balls through.
  *
  * The manual gate toggle still works when hold-to-shoot is not active, now with the same relief
  * pulse on opening so the gate servo is not fighting a packed stack.
@@ -33,7 +33,7 @@ public final class ShotSequencerV2 {
     public boolean gateOpen;
     public double intakePower;
     public double transmissionPower;
-    /** Flywheel stable and turret aimed: what the operator rumble signals. */
+    /** Flywheel stable: what the operator rumble signals. */
     public boolean ready;
     public boolean speedStable;
     public String waitingFor = "";
@@ -45,15 +45,14 @@ public final class ShotSequencerV2 {
 
     /**
      * @param wantShoot   operator holds hold-to-shoot
-     * @param forceShoot  operator override: skip the aim check (flywheel must still be near speed)
+     * @param forceShoot  operator override: allow shooting when flywheel is near speed
      * @param atSpeed     flywheel inside the tight RPM window this loop
      * @param nearSpeed   flywheel at least the force-shot fraction of target
-     * @param aimed       turret on a camera-confirmed target
      * @param manualGateOpen state of the manual gate toggle (used when not holding hold-to-shoot)
      * @param driverIntake driver 1 intake command: negative inward, positive outward
      */
     public void update(double nowMs, boolean wantShoot, boolean forceShoot, boolean atSpeed,
-                       boolean nearSpeed, boolean aimed, boolean gateCalibrated,
+                       boolean nearSpeed, boolean gateCalibrated,
                        boolean manualGateOpen, double driverIntake) {
         if (Double.isFinite(lastSpeedSampleMs) && (nowMs < lastSpeedSampleMs
                 || nowMs - lastSpeedSampleMs > READY_MAX_SAMPLE_GAP_MS)) {
@@ -66,7 +65,7 @@ public final class ShotSequencerV2 {
             speedOkSinceMs = Double.NaN;
         }
         speedStable = !Double.isNaN(speedOkSinceMs) && nowMs - speedOkSinceMs >= READY_STABLE_MS;
-        ready = speedStable && aimed;
+        ready = speedStable;
 
         if (!gateCalibrated) {
             // Same as the original: no gate commands and no transmission without calibration.
@@ -102,9 +101,8 @@ public final class ShotSequencerV2 {
 
         if (phase == Phase.IDLE) phase = Phase.SPINUP;
         if (phase == Phase.SPINUP) {
-            boolean go = forceShoot ? nearSpeed : speedStable && aimed;
-            waitingFor = go ? "" : forceShoot ? "flywheel (forced)"
-                    : !speedStable ? "flywheel speed" : "turret aim";
+            boolean go = forceShoot ? nearSpeed : speedStable;
+            waitingFor = go ? "" : forceShoot ? "flywheel (forced)" : "flywheel speed";
             if (go) phase = Phase.GATE_OPENING;
         }
 

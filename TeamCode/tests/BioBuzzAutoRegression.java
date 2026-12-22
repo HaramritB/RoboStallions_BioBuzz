@@ -53,11 +53,10 @@ public final class BioBuzzAutoRegression {
     static final class Mech implements BioBuzzAutoMechanisms.Hardware {
         boolean ball;
         int shots,controls,stops,closes;
-        double angle;
         boolean sensorsReady=true;
         BioBuzzAutoMechanisms.Kind request=BioBuzzAutoMechanisms.Kind.NONE;
         @Override public BioBuzzAutoMechanisms.Observation observe() {
-            return new BioBuzzAutoMechanisms.Observation(ball,shots,angle,sensorsReady);
+            return new BioBuzzAutoMechanisms.Observation(ball,shots,sensorsReady);
         }
         @Override public void control(BioBuzzAutoMechanisms.Kind kind) { request=kind; controls++; }
         @Override public void stopOutputs() { request=BioBuzzAutoMechanisms.Kind.NONE; stops++; }
@@ -248,10 +247,6 @@ public final class BioBuzzAutoRegression {
         Fixture sensor=new Fixture(2,actions); sensor.start(); sensor.arrive(sensor.paths.end(1));
         before=sensor.hardware.controls; sensor.hardware.sensorsReady=false; sensor.tick();
         check(sensor.routine.failed() && sensor.hardware.controls==before,"Bad fresh mechanism sensor blocks output");
-        actions=none(); actions[0]=BioBuzzAutoMechanisms.Action.centerTurret(4);
-        Fixture center=new Fixture(2,actions); center.hardware.angle=20; center.start(); center.arrive(center.paths.end(1)); center.tick();
-        check(center.follower.followed==1,"Turret centering requires actual encoder orientation");
-        center.hardware.angle=0; center.tick(); center.advance(.21); check(center.follower.followed==2,"Centering success advances"); center.routine.stop();
     }
 
     static void volley(Fixture f) {

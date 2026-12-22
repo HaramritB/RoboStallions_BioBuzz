@@ -27,12 +27,12 @@ public final class ShotLoggerV2 {
         try (FileWriter out = new FileWriter(file, true)) {
             if (header) {
                 out.write("time_ms,alliance,distance_m,distance_source,raw_tag_distance_m,cell,base_rpm,"
-                        + "trim_rpm,commanded_rpm,measured_rpm,battery_v,aim_trim_deg,pose_x_in,pose_y_in\n");
+                        + "trim_rpm,commanded_rpm,measured_rpm,battery_v,pose_x_in,pose_y_in\n");
             }
-            out.write(String.format(Locale.US, "%d,%s,%.3f,%s,%.3f,%s,%.0f,%.0f,%.0f,%.0f,%.2f,%.2f,%.1f,%.1f%n",
+            out.write(String.format(Locale.US, "%d,%s,%.3f,%s,%.3f,%s,%.0f,%.0f,%.0f,%.0f,%.2f,%.1f,%.1f%n",
                     System.currentTimeMillis(), v2.robot.alliance, v2.shotDistanceM, v2.distanceFilter.source,
                     v2.hive.distanceM, v2.hive.cell, v2.baseRpm, v2.robot.rpmTrim, v2.commandedRpm(),
-                    v2.robot.shooterRpm(), v2.batteryVolts, v2.aim.aimTrimDeg, v2.xIn, v2.yIn));
+                    v2.robot.shooterRpm(), v2.batteryVolts, v2.xIn, v2.yIn));
             rowsWritten++;
             lastMessage = String.format(Locale.US, "Logged #%d: %.2f m -> %.0f RPM (%s)", rowsWritten,
                     v2.shotDistanceM, v2.commandedRpm(), file.getAbsolutePath());

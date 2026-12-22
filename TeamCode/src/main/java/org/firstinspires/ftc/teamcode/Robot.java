@@ -5,7 +5,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 
-import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
@@ -25,7 +24,6 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.Position;
-import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 
 import java.util.function.DoubleSupplier;
 
@@ -54,81 +52,6 @@ public class Robot {
     public static final double STRAFE_MULTIPLIER = 1.1;
 
     // =========================================
-    // TURRET
-    // =========================================
-
-    // 1150 RPM Yellow Jacket: 28 encoder counts times its exact internal gearbox ratio.
-    public static final double TURRET_MOTOR_TICKS_PER_REV = 28.0 * (1.0 + 46.0 / 11.0);
-    public static final int TURRET_MOTOR_GEAR_TEETH = 12;
-    public static final int TURRET_GEAR_TEETH = 84;
-    public static final double TURRET_MOTOR_REVS_PER_TURRET_REV =
-            (double) TURRET_GEAR_TEETH / TURRET_MOTOR_GEAR_TEETH;
-    public static final double TURRET_TICKS_PER_TURRET_REV =
-            TURRET_MOTOR_TICKS_PER_REV * TURRET_MOTOR_REVS_PER_TURRET_REV;
-    public static final double TURRET_TICKS_PER_DEG = TURRET_TICKS_PER_TURRET_REV / 360.0;
-
-    // Measured physical endpoints, clockwise-positive from the forward zero.
-
-    public static final double TURRET_LIMIT_CLEARANCE_DEG = 0.0;
-    //public static final int TURRET_MIN_TICKS = (int) Math.round(-270.0 * TURRET_TICKS_PER_DEG);
-    //public static final int TURRET_MAX_TICKS = (int) Math.round(270.0 * TURRET_TICKS_PER_DEG);
-    public static final int TURRET_MIN_TICKS = (int) Math.round(-825.0);
-    public static final int TURRET_MAX_TICKS = (int) Math.round(175.0);
-    public static final double TURRET_MIN_DEG = TURRET_MIN_TICKS / TURRET_TICKS_PER_DEG;
-    public static final double TURRET_MAX_DEG = TURRET_MAX_TICKS / TURRET_TICKS_PER_DEG;
-    //public static final int TURRET_MEASURED_MIN_TICKS = 0;
-    //public static final int TURRET_MEASURED_MAX_TICKS = 1000;
-    public static final int TURRET_MEASURED_MIN_TICKS = TURRET_MIN_TICKS;
-    public static final int TURRET_MEASURED_MAX_TICKS = TURRET_MAX_TICKS;
-    public static final double TURRET_KP = 0.02;
-    public static final double TURRET_KD = 0.0;
-    public static final double TURRET_KS = 0.04;
-    public static final double TURRET_DEADBAND_DEG = 1.0;
-
-    public static final double TURRET_MAX_POWER = 0.6;
-    public static final double TURRET_STALL_MIN_POWER = 0.10;
-    public static final double TURRET_STALL_SPEED_TICKS_S = 5.0;
-    public static final long TURRET_STALL_MS = 250;
-    public static final int TURRET_SNAG_CLEARANCE_TICKS = 10;
-    public static final double TURRET_SNAG_BACKOFF_POWER = 0.12;
-    public static final double TURRET_SEARCH_POWER = 0.15;
-    public static final double TURRET_TRACK_MAX_POWER = 0.22;
-    // Initial velocity feedforward from nominal no-load turret speed; tune on the robot.
-    public static final double TURRET_KV = 1.0 / (1150.0 * 6.0 / TURRET_MOTOR_REVS_PER_TURRET_REV);
-    // Convert Pinpoint heading and turn rate to the turret's clockwise-positive convention.
-    // Flip the sign if compensation follows the chassis turn. Set to zero to disable.
-    public static final double TURRET_PINPOINT_HEADING_SCALE = -1.0;
-    public static final double TURRET_ROTATION_DEADBAND_DEG_S = 2.0;
-    public static final long TURRET_REACQUIRE_MS = 400;
-    public static final double TURRET_RETURN_MAX_POWER = 0.35;
-    public static final double TURRET_RETURN_MARGIN_DEG = 5;
-    public static final double TURRET_RETURN_TOLERANCE_DEG = 1;
-    /**
-     * AutoPath pre-aim: while no tag is in view, turn to the angle odometry predicts for the HIVE
-     * (learned from earlier sightings) instead of sweeping from wherever the turret is. It also
-     * counter-rotates against chassis turns (path 5 turns the robot 180 degrees on the way to the
-     * 2nd shooting spot); without that the turret arrived pointing roughly away from the HIVE.
-     */
-    public static final double TURRET_PRE_AIM_MAX_POWER = 0.45;
-    public static final double TURRET_PRE_AIM_ARRIVED_DEG = 3.0;
-    /** Autonomous tracking uses TURRET_PRE_AIM_MAX_POWER beyond this error, TRACK power inside it. */
-    public static final double TURRET_FAST_TRACK_ERROR_DEG = 10.0;
-    /** Stopped at a shooting spot with no tag this long after reaching the prediction: sweep. */
-    public static final long TURRET_PRE_AIM_SEARCH_AFTER_MS = 1000;
-    /** A prediction that moves this far restarts the wait (the robot is still driving). */
-    public static final double TURRET_PRE_AIM_MOVED_DEG = 10.0;
-
-    public static final double TURRET_AIM_OFFSET_DEG = 0.0;
-
-    // Preserve your latest camera/motor sign correction.
-    public static final double TURRET_VISION_POWER_SIGN = -1.0;
-
-    // -1 averages the horizontal offsets of all visible matching tags.
-    public static final int TURRET_AIM_TAG_ID = -1;
-
-    public static final double AIM_TOLERANCE_DEG = 3.0;
-
-    // =========================================
     // SHOOTER - MEASURED DISTANCE/RPM TABLE, TUNED PIDF
     // =========================================
 
@@ -136,6 +59,39 @@ public class Robot {
     // 28 ticks/revolution, 1:1 belt ratio
 
     public static final double SHOOTER_TICKS_PER_REV = 28.0;
+
+    // ---- Dual-motor shooter (2026-12-17) -------------------------------------------------
+    /*
+     * Two motors on the flywheel for torque, four 72 mm SWYFT flywheels + 72 mm Rhino wheels for
+     * inertia. Both motors get ONE power from FlywheelController (software), never the hub's
+     * per-motor velocity PIDF, so they cannot fight each other. "shooter" stays the primary motor
+     * (its encoder is required); "shooter2" is optional: without it in the hardware config the
+     * robot runs single-motor exactly as before.
+     */
+    public static final String SHOOTER2_NAME = "shooter2";
+    /** Primary shooter direction (reversed for every OpMode on 2026-11-23). */
+    public static final DcMotorSimple.Direction SHOOTER_DIRECTION = DcMotorSimple.Direction.REVERSE;
+    /**
+     * CHECK WITH "Shooter Motor Check" BEFORE SHOOTING. Positive power on shooter2 alone must spin the
+     * flywheel the shooting way. FORWARD assumes the second motor is mounted mirrored (facing the
+     * first across the flywheel shaft). If it is wrong the motors fight: the stall guard cuts power
+     * after 1.5 s and telemetry says SHOOTER2 DIRECTION.
+     */
+    public static final DcMotorSimple.Direction SHOOTER2_DIRECTION = DcMotorSimple.Direction.FORWARD;
+    /**
+     * Average both encoders when shooter2's encoder is plugged in and agrees with the primary
+     * (within SHOOTER2_AGREE_RPM): halves the 42.9 RPM reading step. A missing or disagreeing
+     * encoder is ignored and the primary alone is used.
+     */
+    public static boolean SHOOTER2_ENCODER_AVERAGE = true;
+    public static double SHOOTER2_AGREE_RPM = 150;
+    /** Both encoders above this speed with opposite signs = shooter2 direction is wrong (motors fight). */
+    public static double SHOOTER2_DIRECTION_CHECK_RPM = 300;
+    /**
+     * Static-friction power (kS) at SHOOTER_F_REFERENCE_VOLTS, added to F * target. 0 keeps the old
+     * F-only feedforward; "Shooter Motor Check" fits kS and F together (copy both).
+     */
+    public static final double SHOOTER_KS = 0.0;
 
     public static final double TELEOP_DEFAULT_RPM = 3215.0;
     // Team calibration 2026-12-04 (heavier flywheel, P 320 / F 11.96). 1.43-1.66 m measured with the
@@ -174,6 +130,7 @@ public class Robot {
      * feedforward + P hold. The hub PIDF (P=180) only reaches full power ~140 RPM below target and
      * eases off from there, so the last ~140 RPM of each recovery was slow. While the gate is open
      * the shooter now runs this controller in software; with the gate closed the hub PIDF is used.
+     * 2026-12-17 (dual motors): FlywheelController runs it ALL the time, gate open or closed.
      */
     public static boolean FEED_BOOST_ENABLED = true;
     /**
@@ -216,8 +173,9 @@ public class Robot {
     static final double F_REWRITE_FRACTION = 0.02;
 
     /**
-     * Auto: every 0.5 s read the lowest battery voltage and scale the hub velocity F from SHOOTER_F (given at
-     * SHOOTER_F_REFERENCE_VOLTS), as TeleOp V2 does. The software feeding controller uses the same F.
+     * Auto: every 0.5 s read the lowest battery voltage and scale the software controller's F (and kS)
+     * from SHOOTER_F (given at SHOOTER_F_REFERENCE_VOLTS), as TeleOp V2 does. Nothing is written to
+     * the hub: the flywheel runs on FlywheelController since the dual-motor change (2026-12-17).
      */
     void useVoltageSensors(Iterable<com.qualcomm.robotcore.hardware.VoltageSensor> sensors) { voltageSensors = sensors; }
 
@@ -232,11 +190,7 @@ public class Robot {
         }
         if (Double.isInfinite(lowest)) return;
         batteryVolts = lowest;
-        double f = compensatedShooterF(SHOOTER_F, lowest);
-        if (Math.abs(f - shooterHubF) > F_REWRITE_FRACTION * shooterHubF) {
-            shooter.setVelocityPIDFCoefficients(shooterHubP, SHOOTER_I, SHOOTER_D, f);
-            shooterHubF = f;
-        }
+        shooterHubF = compensatedShooterF(SHOOTER_F, lowest);
     }
 
     public static double compensatedShooterF(double referenceF, double batteryVolts) {
@@ -332,7 +286,18 @@ public class Robot {
     // =========================================
 
     public DcMotorEx frontLeft, frontRight, backLeft, backRight;
-    public DcMotorEx intake, transmission, turret, shooter;
+    public DcMotorEx intake, transmission, shooter;
+    /** Second flywheel motor, or null when "shooter2" is not in the hardware config (single motor). */
+    public DcMotorEx shooter2;
+    /** One power for both flywheel motors (2026-12-17). */
+    public final FlywheelController flywheel = new FlywheelController();
+    /** Flywheel controller clock, ms (replaceable for deterministic tests). */
+    public DoubleSupplier shooterClockMs = () -> System.nanoTime() / 1e6;
+    /** shooter2's encoder reading, RPM (NaN without shooter2), and how shooterRpm() was formed. */
+    public double shooter2EncoderRpm = Double.NaN;
+    public String shooterEncoderSource = "primary";
+    /** Both encoders spinning opposite ways: SHOOTER2_DIRECTION is wrong. Latched until the shooter is off. */
+    public boolean shooter2DirectionFault;
 
     public Servo gate, led;
     public GateController gateController;
@@ -342,11 +307,6 @@ public class Robot {
 
     // Capital L matches your latest hardware config.
     public Limelight3A Limelight;
-    private GoBildaPinpointDriver pinpoint;
-    // Pinpoint is CCW-positive; turret encoders and controller angles are CW-positive.
-    private double chassisHeadingDegrees = Double.NaN;
-    private double chassisTurnRateDegrees = Double.NaN;
-    private String headingStatus = "MISSING: configure Pinpoint as pinpoint";
 
     // =========================================
     // ROBOT STATE
@@ -380,34 +340,6 @@ public class Robot {
 
     private final ElapsedTime sinceTagSeen = new ElapsedTime();
     private Alliance visionAlliance;
-
-    public final TurretGains turretGains = new TurretGains();
-
-    private final TurretAimController turretAim =
-            new TurretAimController(
-                    TURRET_MIN_DEG,
-                    TURRET_MAX_DEG,
-                    turretGains
-            );
-
-    private String turretAimState = "MANUAL";
-
-    private double turretRequestedPower;
-    private double turretAppliedPower;
-    private final ElapsedTime turretStallTimer = new ElapsedTime();
-    private boolean turretStallPending;
-    private boolean turretStalled;
-    private int turretMinTicks = TURRET_MIN_TICKS;
-    private int turretMaxTicks = TURRET_MAX_TICKS;
-    private int turretStartTicks = 0;
-    /**
-     * Turret encoder reference handed from AutoPath to the next TeleOp in the same power session
-     * (the encoder keeps counting between OpModes). Null until AutoPath starts or BACK zeros.
-     */
-    public static Integer carriedTurretReferenceTicks = null;
-    private int turretRecoveryDirection;
-    private boolean turretBackingOff;
-    private String turretPowerLimit = "none";
 
     private boolean visionConnected;
     private boolean visionRunning;
@@ -443,10 +375,14 @@ public class Robot {
     public double targetRpm = TELEOP_DEFAULT_RPM;
 
     public boolean gateOpen = false;
-    /** Shooter velocity PIDF currently on the hub (the feeding hold reuses it in software). */
+    /**
+     * P and voltage-compensated F the software flywheel controller uses, in the hub's PIDF units
+     * (named for the hub PIDF they replaced; nothing is written to the hub any more).
+     */
     public double shooterHubP = SHOOTER_P, shooterHubF = SHOOTER_F;
-    /** Feeding controller state, for telemetry and the run log. */
+    /** Flywheel controller state, for telemetry and the run log. */
     public boolean shooterFeedBoost;
+    /** Always true while the shooter is on: the flywheel runs on FlywheelController, never the hub PIDF. */
     public boolean shooterSoftwareControl;
     public double shooterCommandedPower = Double.NaN;
     public int shotsFired = 0;
@@ -470,8 +406,8 @@ public class Robot {
         intake = hw.get(DcMotorEx.class, "intake");
         transmission = hw.get(DcMotorEx.class, "transmission");
 
-        turret = hw.get(DcMotorEx.class, "turret");
         shooter = hw.get(DcMotorEx.class, "shooter");
+        shooter2 = hw.tryGet(DcMotorEx.class, SHOOTER2_NAME); // Optional second flywheel motor.
 
         // Drivetrain
 
@@ -501,14 +437,14 @@ public class Robot {
     }
 
     /** Maps only mechanisms; Pedro remains the sole drivetrain controller. */
-    public void initMechanismsOnly(HardwareMap hw, boolean resetTurretEncoder) {
+    public void initMechanismsOnly(HardwareMap hw, boolean resetEncoders) {
         voltageSensors = hw.voltageSensor;
         configureBulkCaching(hw);
         intake = hw.get(DcMotorEx.class, "intake");
         transmission = hw.get(DcMotorEx.class, "transmission");
-        turret = hw.get(DcMotorEx.class, "turret");
         shooter = hw.get(DcMotorEx.class, "shooter");
-        configureMechanisms(hw, resetTurretEncoder);
+        shooter2 = hw.tryGet(DcMotorEx.class, SHOOTER2_NAME); // Optional second flywheel motor.
+        configureMechanisms(hw, resetEncoders);
     }
 
     private void configureBulkCaching(HardwareMap hw) {
@@ -536,51 +472,19 @@ public class Robot {
         transmission.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         transmission.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
 
-        // Turret
-
-        turret.setDirection(DcMotorSimple.Direction.FORWARD);
-        turret.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-
-        if (resetEncoders) {
-            turret.setMode(
-                    DcMotor.RunMode.STOP_AND_RESET_ENCODER
-            );
-        }
-
-        turret.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-
-        turretStartTicks = turret.getCurrentPosition();
-
-        // Read the existing localizer without resetting the Auto-to-TeleOp heading/pose.
-        pinpoint = hw.tryGet(GoBildaPinpointDriver.class, "pinpoint");
-
         // =====================================
-        // SHOOTER: APPLY TUNED PIDF
+        // SHOOTER: BOTH MOTORS ON THE SOFTWARE CONTROLLER
         // =====================================
 
-        shooter.setPower(0);
-        shooter.setDirection(
-                DcMotorSimple.Direction.REVERSE // Reversed for every OpMode on 2026-11-23.
-        );
-
-        shooter.setZeroPowerBehavior(
-                DcMotor.ZeroPowerBehavior.FLOAT
-        );
-
-        shooter.setMode(
-                DcMotor.RunMode.RUN_USING_ENCODER
-        );
-
-        shooter.setVelocityPIDFCoefficients(
-                SHOOTER_P,
-                SHOOTER_I,
-                SHOOTER_D,
-                SHOOTER_F
-        );
+        // Raw power on both motors (the encoders still read); FlywheelController closes the loop.
+        configureShooterMotor(shooter, SHOOTER_DIRECTION);
+        if (shooter2 != null) configureShooterMotor(shooter2, SHOOTER2_DIRECTION);
         shooterHubP = SHOOTER_P;
         shooterHubF = SHOOTER_F;
         shooterSoftwareControl = false;
         shooterFeedBoost = false;
+        shooter2DirectionFault = false;
+        flywheel.reset();
 
         // =====================================
         // SERVOS / SENSORS
@@ -644,45 +548,9 @@ public class Robot {
     // =========================================
 
     public void updateSensors() {
-        updateHeading();
         updateVision();
         updateBall();
         updateLed();
-    }
-
-    /** Reuses Pedro's fresh chassis state (Robot turret convention is clockwise degrees). */
-    public void updateMechanismSensors(double clockwiseDegrees, double clockwiseDegreesPerSecond) {
-        chassisHeadingDegrees = clockwiseDegrees;
-        chassisTurnRateDegrees = clockwiseDegreesPerSecond;
-        headingStatus = "PEDRO LOCALIZATION";
-        updateVision();
-        updateBall();
-        updateLed();
-    }
-
-    private void updateHeading() {
-        chassisHeadingDegrees = Double.NaN;
-        chassisTurnRateDegrees = Double.NaN;
-        if (TURRET_PINPOINT_HEADING_SCALE == 0.0) {
-            headingStatus = "DISABLED";
-            return;
-        }
-        if (pinpoint == null) return;
-
-        pinpoint.update();
-        headingStatus = pinpoint.getDeviceStatus().toString();
-        if (pinpoint.getDeviceStatus() != GoBildaPinpointDriver.DeviceStatus.READY) return;
-
-        double heading = TURRET_PINPOINT_HEADING_SCALE
-                * pinpoint.getHeading(UnnormalizedAngleUnit.DEGREES);
-        double turnRate = TURRET_PINPOINT_HEADING_SCALE
-                * pinpoint.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES);
-        if (Double.isFinite(heading) && Double.isFinite(turnRate)) {
-            chassisHeadingDegrees = heading;
-            chassisTurnRateDegrees = turnRate;
-        } else {
-            headingStatus = "INVALID HEADING";
-        }
     }
 
     private void updateVision() {
@@ -728,7 +596,6 @@ public class Robot {
         targetDistanceTagId = -1;
         targetFaceAngleDegrees = Double.NaN;
         if (visionAlliance != alliance) {
-            turretAim.cancelReturn();
             visionAlliance = alliance;
             tagEverSeen = false;
         }
@@ -1004,41 +871,10 @@ public class Robot {
                 visionMatchingIds,
                 visionUsableMatches
         );
-
-        telemetry.addData(
-                "Turret command",
-                "%s requested=%+.2f applied=%+.2f limit=%s",
-                turretAimState,
-                turretRequestedPower,
-                turretAppliedPower,
-                turretPowerLimit
-        );
-        telemetry.addData("Turret encoder", "%d ticks (soft limits %d to %d)",
-                turret.getCurrentPosition(), turretMinTicks, turretMaxTicks);
-        telemetry.addData("Heading compensation", "%s; CW heading=%.1f rate=%.1f deg/s",
-                headingStatus, chassisHeadingDegrees, chassisTurnRateDegrees);
         telemetry.addData("Aim target", aimTargetLabel());
-        telemetry.addData("Aim gains", "P=%.4f I=0 D=%.5f kS=%.3f kV=%.6f DB=%.2f deg",
-                turretGains.p, turretGains.d, turretGains.kS, turretGains.kV, turretGains.deadbandDeg);
-        telemetry.addData("Aim terms", "P=%+.3f D=%+.3f velocity FF=%+.3f static=%+.3f settled=%s",
-                turretAim.pTerm, turretAim.dTerm, turretAim.velocityTerm, turretAim.staticTerm,
-                turretAim.settled);
-        telemetry.addData("Aim error/rate", "%.2f deg / %.1f deg/s",
-                turretAimErrorDegrees(), turret.getVelocity() / TURRET_TICKS_PER_DEG);
-        if (Double.isFinite(turretAim.lastTargetAngle)) {
-            telemetry.addData("Turret aim goal", "%.1f deg; observation age=%.0f ms",
-                    turretAim.lastTargetAngle, turretAim.observationAgeMs());
-        } else {
-            telemetry.addData("Turret aim goal", "no observation");
-        }
     }
 
     private boolean isOurHiveTag(int id) {
-
-        if (TURRET_AIM_TAG_ID >= 0
-                && id != TURRET_AIM_TAG_ID) {
-            return false;
-        }
 
         if (alliance == Alliance.RED) {
             return id >= RED_TAG_MIN && id <= RED_TAG_MAX;
@@ -1142,216 +978,11 @@ public class Robot {
     }
 
     // =========================================
-    // TURRET
+    // VISION METADATA
     // =========================================
 
-    /*public double turretDegrees() {
-
-        return turret.getCurrentPosition()
-                / TURRET_TICKS_PER_DEG;
-    }*/
-    public double turretDegrees() {
-        return (turret.getCurrentPosition() - turretStartTicks)
-                / TURRET_TICKS_PER_DEG;
-    }
-
-    public void aimTurret(
-            boolean autoAim,
-            double manualPower
-    ) {
-
-        double power;
-
-        if (autoAim && (Limelight != null || Double.isFinite(chassisHeadingDegrees))) {
-
-            power = turretAim.update(
-                    turretDegrees(),
-                    targetFresh,
-                    (targetTx - TURRET_AIM_OFFSET_DEG) * TURRET_VISION_POWER_SIGN,
-                    targetFrameTimestamp,
-                    visionConnected && visionRunning && visionPipelineIndex == LIMELIGHT_PIPELINE,
-                    chassisHeadingDegrees,
-                    chassisTurnRateDegrees,
-                    turret.getVelocity() / TURRET_TICKS_PER_DEG,
-                    targetFrameAgeMs
-            );
-            turretAimState = turretAim.state;
-        } else {
-            turretAim.cancelReturn();
-
-            turretAimState = autoAim
-                    ? "NO CAMERA"
-                    : "MANUAL";
-
-            power = manualPower;
-        }
-
-        setTurretPower(power);
-    }
-
-    public void turretToAngle(double degrees) {
-
-        turretAim.cancelReturn();
-
-        turretAimState = "CENTER / POSITION";
-
-        double error =
-                Range.clip(
-                        degrees,
-                        turretAim.minDeg,
-                        turretAim.maxDeg
-                ) - turretDegrees();
-
-        double power =
-                Math.abs(error) < TURRET_DEADBAND_DEG
-                        ? 0
-                        : TURRET_KP * error
-                        + Math.copySign(TURRET_KS, error);
-
-        setTurretPower(power);
-    }
-
-    /** Current soft limits in turret degrees; snag recovery may shrink them during an OpMode. */
-    public double turretMinDegrees() {
-        return turretMinTicks / TURRET_TICKS_PER_DEG;
-    }
-
-    public double turretMaxDegrees() {
-        return turretMaxTicks / TURRET_TICKS_PER_DEG;
-    }
-
-    public boolean turretRecovering() {
-        //return turretRecoveryDirection != 0;
-        return false;
-    }
-
-    public String turretPowerLimit() {
-        return turretPowerLimit;
-    }
-
-    public double turretAppliedPower() {
-        return turretAppliedPower;
-    }
-
-    /** Applies soft limits, stall detection and snag recovery. Public so V2 controllers reuse it. */
-    public void setTurretPower(double power) {
-        turretRequestedPower = Double.isFinite(power) ? power : 0;
-
-        if (!Double.isFinite(power)) power = 0;
-
-        power = Range.clip(power, -TURRET_MAX_POWER, TURRET_MAX_POWER);
-
-        int ticks = turret.getCurrentPosition() - turretStartTicks;
-
-        turretPowerLimit = "none";
-
-        if (ticks >= TURRET_MAX_TICKS && power > 0) {
-            power = 0;
-            turretPowerLimit = "RIGHT ENCODER LIMIT";
-        } else if (ticks <= TURRET_MIN_TICKS && power < 0) {
-            power = 0;
-            turretPowerLimit = "LEFT ENCODER LIMIT";
-        }
-
-        turretAppliedPower = power;
-        turret.setPower(power);
-    }
-
-    /*private boolean beginTurretRecovery(int ticks, double stalledPower) {
-        int newMin = stalledPower < 0 ? Math.max(turretMinTicks, ticks + TURRET_SNAG_CLEARANCE_TICKS)
-                : turretMinTicks;
-        int newMax = stalledPower > 0 ? Math.min(turretMaxTicks, ticks - TURRET_SNAG_CLEARANCE_TICKS)
-                : turretMaxTicks;
-        if (newMax - newMin <= TURRET_SNAG_CLEARANCE_TICKS) return false;
-
-        turretMinTicks = newMin;
-        turretMaxTicks = newMax;
-        turretAim.minDeg = newMin / TURRET_TICKS_PER_DEG;
-        turretAim.maxDeg = newMax / TURRET_TICKS_PER_DEG;
-        turretAim.cancelReturn();
-        turretRecoveryDirection = stalledPower > 0 ? -1 : 1;
-        turretBackingOff = true;
-        turretAimState = "SNAG BACKOFF";
-        return true;
-    }
-
-    private double turretRecoveryPower(int ticks) {
-        boolean movingRight = turretRecoveryDirection > 0;
-        if (turretBackingOff && (movingRight ? ticks >= turretMinTicks : ticks <= turretMaxTicks)) {
-            turretBackingOff = false;
-            turretStallPending = false;
-        }
-        if (movingRight ? ticks >= turretMaxTicks : ticks <= turretMinTicks) {
-            turretRecoveryDirection = 0;
-            turretAim.cancelReturn();
-            turretAimState = "SNAG RECOVERY COMPLETE";
-            return 0;
-        }
-        turretAimState = turretBackingOff ? "SNAG BACKOFF" : "SNAG RECOVERY SWEEP";
-        return turretRecoveryDirection * (turretBackingOff ? TURRET_SNAG_BACKOFF_POWER : TURRET_SEARCH_POWER);
-    }*/
-
-    public boolean isTurretStalled() {
-        //return turretStalled;
-        return false;
-    }
-
-    public void zeroTurret() {
-        // Preserve the encoder reference for limits learned during this OpMode.
-        if (turretStalled || turretMinTicks != TURRET_MIN_TICKS || turretMaxTicks != TURRET_MAX_TICKS) return;
-
-        turretAim.cancelReturn();
-        turret.setPower(0);
-
-        turret.setMode(
-                DcMotor.RunMode.STOP_AND_RESET_ENCODER
-        );
-
-        turret.setMode(
-                DcMotor.RunMode.RUN_WITHOUT_ENCODER
-        );
-        // The encoder now reads 0 here, so angles are measured from this zero, not the INIT position.
-        turretStartTicks = 0;
-        carriedTurretReferenceTicks = 0; // Later OpModes in this power session share this zero.
-    }
-
-    /** Encoder count that reads as turret angle 0 (the INIT position, or 0 after zeroTurret). */
-    public int turretReferenceTicks() {
-        return turretStartTicks;
-    }
-
-    /** AutoPath START: hand this turret zero to the TeleOp that follows. */
-    public void carryTurretReference() {
-        carriedTurretReferenceTicks = turretStartTicks;
-    }
-
-    /** TeleOp INIT: use AutoPath's turret zero instead of the INIT position, if there is one. */
-    public boolean adoptCarriedTurretReference() {
-        if (carriedTurretReferenceTicks == null) return false;
-        turretStartTicks = carriedTurretReferenceTicks;
-        return true;
-    }
-
-    public boolean aimedAtTarget() {
-
-        return !turretStalled
-                && turretRecoveryDirection == 0
-                && !turretAim.returning
-                && targetVisible
-                && Math.abs(
-                targetTx - TURRET_AIM_OFFSET_DEG
-        ) < AIM_TOLERANCE_DEG;
-    }
-
-    public String turretAimState() {
-        return turretAimState;
-    }
-
     public String aimTargetLabel() {
-
-        return TURRET_AIM_TAG_ID >= 0
-                ? "TAG " + TURRET_AIM_TAG_ID
-                : "GROUP MEAN (" + visionUsableMatches + " tags)";
+        return "GROUP MEAN (" + visionUsableMatches + " tags)";
     }
 
     /** Raw Limelight tag list ("id tx=..; ..") for logs. */
@@ -1359,344 +990,14 @@ public class Robot {
         return visionTagDetails;
     }
 
-    /** Last power the aim controller (or manual) asked the turret for, before limits. */
-    public double turretRequestedPower() {
-        return turretRequestedPower;
-    }
-
-    public double turretAimErrorDegrees() {
-        return turretAim.lastTargetAngle - turretDegrees();
-    }
-
-    /**
-     * Autonomous: sweep for the HIVE whenever no tag has been seen for TURRET_REACQUIRE_MS,
-     * instead of holding the old field bearing (which points the wrong way after the robot moves
-     * across the field). TeleOp leaves this off and keeps the field hold.
-     */
-    public void setTurretSearchWhenTagLost(boolean search) {
-        turretAim.searchWhenTagLost = search;
-    }
-
-    /**
-     * Autonomous: the turret angle odometry predicts for the HIVE (NaN = none, sweep as before).
-     * While no tag is in view the turret turns there instead of sweeping. It falls back to a sweep
-     * only when searchIfNotSeen (stopped to shoot) and no tag appears within
-     * TURRET_PRE_AIM_SEARCH_AFTER_MS of reaching the predicted angle.
-     */
-    public void setTurretPreAim(double turretDegrees, boolean searchIfNotSeen) {
-        turretAim.preAimAngle = turretDegrees;
-        turretAim.preAimMaySearch = searchIfNotSeen;
-    }
-
-    /** Measured turret speed, degrees per second clockwise. */
-    public double turretVelocityDegPerSec() {
-        return turret == null ? Double.NaN : turret.getVelocity() / TURRET_TICKS_PER_DEG;
-    }
-
-    /** Age of the current Limelight result (capture + pipeline + USB), milliseconds. */
     /** Camera frame timestamp of the last tag sighting (changes once per new frame). */
     public double targetFrameTimestamp() {
         return targetFrameTimestamp;
     }
 
+    /** Age of the current Limelight result (capture + pipeline + USB), milliseconds. */
     public double targetFrameAgeMs() {
         return targetFrameAgeMs;
-    }
-
-    /** Turret-frame offset to the current tag, degrees clockwise (the aim controller's error), or NaN. */
-    public double visionErrorDegrees() {
-        return (targetTx - TURRET_AIM_OFFSET_DEG) * TURRET_VISION_POWER_SIGN;
-    }
-
-    /**
-     * Field position of the HIVE from one sighting: robot pose (inches, heading in clockwise
-     * degrees), turret angle, the tag's turret-frame offset and its distance. Returns {x, y} or NaNs.
-     */
-    public static double[] hiveFieldPoint(double xIn, double yIn, double headingCwDeg, double turretDeg,
-                                          double visionErrorDeg, double distanceIn) {
-        if (!Double.isFinite(xIn) || !Double.isFinite(yIn) || !Double.isFinite(headingCwDeg)
-                || !Double.isFinite(turretDeg) || !Double.isFinite(visionErrorDeg)
-                || !Double.isFinite(distanceIn) || distanceIn <= 0) {
-            return new double[] {Double.NaN, Double.NaN};
-        }
-        // Field bearing (CCW) = chassis heading (CCW) minus the clockwise turret angle to the tag.
-        double bearing = Math.toRadians(-headingCwDeg - (turretDeg + visionErrorDeg));
-        return new double[] {xIn + distanceIn * Math.cos(bearing), yIn + distanceIn * Math.sin(bearing)};
-    }
-
-    /** Clockwise turret angle that points at a field position from a pose (heading clockwise degrees). */
-    public static double turretDegreesToward(double xIn, double yIn, double headingCwDeg,
-                                             double targetX, double targetY) {
-        if (!Double.isFinite(xIn) || !Double.isFinite(yIn) || !Double.isFinite(headingCwDeg)
-                || !Double.isFinite(targetX) || !Double.isFinite(targetY)
-                || Math.hypot(targetX - xIn, targetY - yIn) < 1e-6) {
-            return Double.NaN;
-        }
-        return -headingCwDeg - Math.toDegrees(Math.atan2(targetY - yIn, targetX - xIn));
-    }
-
-    public void resetTurretAim() {
-        turretAim.cancelReturn();
-    }
-
-    /** Mutable per-OpMode gains; tuning does not persist or change competition defaults. */
-    public static final class TurretGains {
-        public double p = TURRET_KP;
-        public double d = TURRET_KD;
-        public double kS = TURRET_KS;
-        public double kV = TURRET_KV;
-        public double deadbandDeg = TURRET_DEADBAND_DEG;
-
-        public void reset() {
-            p = TURRET_KP;
-            d = TURRET_KD;
-            kS = TURRET_KS;
-            kV = TURRET_KV;
-            deadbandDeg = TURRET_DEADBAND_DEG;
-        }
-
-        public void quietStart() {
-            reset();
-            p = 0.012;
-            kS = 0.020;
-            deadbandDeg = 1.5;
-        }
-    }
-
-    // =========================================
-    // TURRET AIM CONTROLLER
-    // =========================================
-
-    static final class TurretAimController {
-
-        /**
-         * Autonomous only: track a tag while it was seen within TURRET_REACQUIRE_MS, otherwise sweep.
-         * A held field bearing goes stale once the robot drives to a different shooting spot.
-         */
-        boolean searchWhenTagLost;
-        /** Autonomous: odometry-predicted HIVE angle used instead of a sweep (NaN = none). */
-        double preAimAngle = Double.NaN;
-        /** Allow the sweep fallback once the prediction has shown no tag (only while stopped). */
-        boolean preAimMaySearch;
-        private double preAimArrivedMs = Double.NaN;
-        private double preAimArrivedAngle = Double.NaN;
-
-        private double minDeg;
-        private double maxDeg;
-        private final DoubleSupplier clockMs;
-        private final TurretGains gains;
-        private int searchDirection = 1;
-        private boolean returning;
-        private double lastFrameTimestamp = Double.NaN;
-        private double lastTargetAngle = Double.NaN;
-        private double lastHeading = Double.NaN;
-        private double lastObservationMs = Double.NEGATIVE_INFINITY;
-        private String state = "SEARCH RIGHT";
-        private boolean settled;
-        private double pTerm;
-        private double dTerm;
-        private double velocityTerm;
-        private double staticTerm;
-
-        TurretAimController(double minDeg, double maxDeg) {
-            this(minDeg, maxDeg, new TurretGains());
-        }
-
-        TurretAimController(double minDeg, double maxDeg, TurretGains gains) {
-            this(minDeg, maxDeg, () -> System.nanoTime() / 1e6, gains);
-        }
-
-        TurretAimController(double minDeg, double maxDeg, DoubleSupplier clockMs) {
-            this(minDeg, maxDeg, clockMs, new TurretGains());
-        }
-
-        TurretAimController(double minDeg, double maxDeg, DoubleSupplier clockMs, TurretGains gains) {
-            double span = maxDeg - minDeg;
-            if (!Double.isFinite(minDeg) || !Double.isFinite(maxDeg)
-                    || !Double.isFinite(span) || minDeg > 0 || maxDeg < 0
-                    || span <= 2 * (TURRET_RETURN_MARGIN_DEG + TURRET_RETURN_TOLERANCE_DEG)) {
-                throw new IllegalArgumentException("Invalid turret range");
-            }
-            // Keep encoder angles unwrapped: the measured mechanism has more than 360 deg travel.
-            this.minDeg = minDeg;
-            this.maxDeg = maxDeg;
-            this.clockMs = clockMs;
-            this.gains = gains;
-        }
-
-        double update(double angle, boolean visible, double error, double frameTimestamp,
-                      boolean cameraUsable, double heading, double turnRate,
-                      double turretVelocity, double frameAgeMs) {
-            pTerm = dTerm = velocityTerm = staticTerm = 0;
-            if (!Double.isFinite(angle)
-                    || (visible && (!Double.isFinite(error) || !Double.isFinite(frameTimestamp)
-                    || !Double.isFinite(frameAgeMs) || frameAgeMs < 0))) {
-                cancelReturn();
-                state = "INVALID READING";
-                return 0;
-            }
-
-            double nowMs = clockMs.getAsDouble();
-            boolean headingAvailable = Double.isFinite(heading);
-            if (headingAvailable && !Double.isFinite(lastTargetAngle) && !searchWhenTagLost) {
-                // With no tag observation yet, hold the direction the turret starts at.
-                lastTargetAngle = angle;
-            }
-            if (headingAvailable && Double.isFinite(lastHeading)
-                    && Double.isFinite(lastTargetAngle)) {
-                // Subtract chassis rotation even when there is no new camera frame.
-                double delta = heading - lastHeading;
-                delta -= 360.0 * Math.floor((delta + 180.0) / 360.0);
-                lastTargetAngle -= delta;
-            }
-            lastHeading = headingAvailable ? heading : Double.NaN;
-            double rate = headingAvailable && Double.isFinite(turnRate) ? turnRate : 0;
-
-            // A camera frame is one observation, regardless of how often the USB result is read.
-            if (cameraUsable && visible && frameAgeMs < LIMELIGHT_STALE_MS
-                    && frameTimestamp != lastFrameTimestamp) {
-                lastFrameTimestamp = frameTimestamp;
-                double velocity = Double.isFinite(turretVelocity) ? turretVelocity : 0;
-                // First-order capture-time correction for motion during camera/USB latency.
-                lastTargetAngle = angle + error - (velocity + rate) * frameAgeMs / 1000.0;
-                lastObservationMs = nowMs - frameAgeMs;
-                if (Math.abs(error) >= gains.deadbandDeg) {
-                    searchDirection = error > 0 ? 1 : -1;
-                }
-            }
-
-            returning = false;
-            // An out-of-range encoder reading gets a short inward recovery, not a full-range sweep.
-            if (angle < minDeg || angle > maxDeg) {
-                double goal = angle < minDeg
-                        ? minDeg + TURRET_RETURN_MARGIN_DEG : maxDeg - TURRET_RETURN_MARGIN_DEG;
-                state = angle < minDeg ? "LIMIT RECOVERY RIGHT" : "LIMIT RECOVERY LEFT";
-                returning = true;
-                return limited(angle, positionPower(goal - angle, 0, TURRET_RETURN_MAX_POWER));
-            }
-
-            double goal = nearestReachableAngle(lastTargetAngle, angle);
-            boolean recentObservation = cameraUsable
-                    && nowMs - lastObservationMs < TURRET_REACQUIRE_MS;
-            boolean fieldHold = headingAvailable && !searchWhenTagLost;
-            if (fieldHold || (recentObservation && Double.isFinite(goal))) {
-                preAimArrivedMs = preAimArrivedAngle = Double.NaN; // A sighting restarts any pre-aim wait.
-                boolean atFieldHoldLimit = !Double.isFinite(goal);
-                if (atFieldHoldLimit) {
-                    // Keep the field target so it can be recovered when chassis rotation allows it.
-                    double nearestEquivalent = lastTargetAngle
-                            + 360.0 * Math.rint((angle - lastTargetAngle) / 360.0);
-                    goal = Math.max(minDeg, Math.min(maxDeg, nearestEquivalent));
-                } else {
-                    lastTargetAngle = goal;
-                }
-                double trackingError = goal - angle;
-                // A full turn may be needed to unwind near a cable limit. Never wrap the encoder.
-                returning = Math.abs(trackingError) > 180;
-                state = returning ? (trackingError > 0 ? "UNWIND RIGHT" : "UNWIND LEFT")
-                        : atFieldHoldLimit ? "FIELD HOLD LIMIT"
-                        : visible ? "TRACK" : recentObservation ? "REACQUIRE LAST TAG" : "FIELD HOLD";
-                double feedforward = Math.abs(rate) >= TURRET_ROTATION_DEADBAND_DEG_S
-                        ? -rate * gains.kV : 0;
-                double velocity = Double.isFinite(turretVelocity) ? turretVelocity : 0;
-                boolean moving = Math.abs(rate) >= TURRET_ROTATION_DEADBAND_DEG_S
-                        || Math.abs(velocity) >= 5.0;
-                // Enter hold inside DB; resume above DB+0.5 deg to avoid noise-driven kick reversals.
-                if (moving || Math.abs(trackingError) >= gains.deadbandDeg + 0.5) settled = false;
-                else if (Math.abs(trackingError) < gains.deadbandDeg) settled = true;
-                if (settled) return 0;
-                // D uses measured field angular velocity, avoiding derivative kicks from tag noise.
-                double damping = returning ? 0 : gains.d * (-rate - velocity);
-                // Autonomous: slew at pre-aim speed while far off a tag that just came into view
-                // (the gentle tracking cap made the 2nd-volley turn slow); gentle again when close.
-                double trackMax = searchWhenTagLost && Math.abs(trackingError) > TURRET_FAST_TRACK_ERROR_DEG
-                        ? Math.max(TURRET_TRACK_MAX_POWER, TURRET_PRE_AIM_MAX_POWER) : TURRET_TRACK_MAX_POWER;
-                return limited(angle, positionPower(trackingError, damping,
-                        returning ? 0 : feedforward,
-                        returning ? TURRET_RETURN_MAX_POWER : trackMax));
-            }
-
-            // Autonomous with an odometry prediction: turn to where the HIVE should be instead of
-            // sweeping from wherever the turret happens to be when the robot arrives.
-            double preAimGoal = searchWhenTagLost ? nearestReachableAngle(preAimAngle, angle) : Double.NaN;
-            if (Double.isFinite(preAimGoal)) {
-                double preAimError = preAimGoal - angle;
-                boolean moved = Double.isFinite(preAimArrivedAngle)
-                        && Math.abs(preAimGoal - preAimArrivedAngle) > TURRET_PRE_AIM_MOVED_DEG;
-                if (moved) preAimArrivedMs = preAimArrivedAngle = Double.NaN;
-                if (Math.abs(preAimError) <= TURRET_PRE_AIM_ARRIVED_DEG && Double.isNaN(preAimArrivedMs)) {
-                    preAimArrivedMs = nowMs;
-                    preAimArrivedAngle = preAimGoal;
-                }
-                boolean predictionEmpty = preAimMaySearch && Double.isFinite(preAimArrivedMs)
-                        && nowMs - preAimArrivedMs >= TURRET_PRE_AIM_SEARCH_AFTER_MS;
-                if (!predictionEmpty) {
-                    returning = Math.abs(preAimError) > 180;
-                    state = returning ? (preAimError > 0 ? "UNWIND RIGHT" : "UNWIND LEFT") : "PRE-AIM";
-                    settled = false;
-                    // The predicted angle moves opposite to the chassis turn: feed that forward so
-                    // the turret keeps up while the robot spins between shooting spots.
-                    double preAimFeedforward = Math.abs(rate) >= TURRET_ROTATION_DEADBAND_DEG_S
-                            ? -rate * gains.kV : 0;
-                    if (Math.abs(preAimError) < gains.deadbandDeg && preAimFeedforward == 0) return 0;
-                    return limited(angle, positionPower(preAimError, preAimFeedforward,
-                            TURRET_PRE_AIM_MAX_POWER));
-                }
-            }
-
-            // Without heading (or in autonomous once the tag is lost), search for the HIVE.
-            // Reverse near either endpoint instead of latching a return to the far endpoint.
-            if (angle >= maxDeg - TURRET_RETURN_MARGIN_DEG) searchDirection = -1;
-            if (angle <= minDeg + TURRET_RETURN_MARGIN_DEG) searchDirection = 1;
-            settled = false;
-            state = searchDirection > 0 ? "SEARCH RIGHT" : "SEARCH LEFT";
-            return limited(angle, searchDirection * TURRET_SEARCH_POWER);
-        }
-
-        private double nearestReachableAngle(double desired, double current) {
-            if (!Double.isFinite(desired)) return Double.NaN;
-            double firstTurn = Math.ceil((minDeg - desired) / 360.0);
-            double lastTurn = Math.floor((maxDeg - desired) / 360.0);
-            if (firstTurn > lastTurn) return Double.NaN;
-            double nearestTurn = Math.rint((current - desired) / 360.0);
-            nearestTurn = Math.max(firstTurn, Math.min(lastTurn, nearestTurn));
-            return desired + nearestTurn * 360.0;
-        }
-
-        double observationAgeMs() {
-            return clockMs.getAsDouble() - lastObservationMs;
-        }
-
-        void cancelReturn() {
-            returning = false;
-            lastFrameTimestamp = Double.NaN;
-            lastTargetAngle = Double.NaN;
-            lastHeading = Double.NaN;
-            lastObservationMs = Double.NEGATIVE_INFINITY;
-            preAimArrivedMs = preAimArrivedAngle = Double.NaN;
-            settled = false;
-            pTerm = dTerm = velocityTerm = staticTerm = 0;
-        }
-
-        private double positionPower(double error, double feedforward, double maxPower) {
-            return positionPower(error, 0, feedforward, maxPower);
-        }
-
-        private double positionPower(double error, double damping, double feedforward, double maxPower) {
-            pTerm = Math.abs(error) < gains.deadbandDeg ? 0 : gains.p * error;
-            dTerm = damping;
-            velocityTerm = feedforward;
-            double power = pTerm + dTerm + velocityTerm;
-            staticTerm = power == 0 ? 0 : Math.copySign(gains.kS, power);
-            power += staticTerm;
-            return Math.max(-maxPower, Math.min(maxPower, power));
-        }
-
-        private double limited(double angle, double power) {
-            if (!Double.isFinite(power) || (angle >= maxDeg && power > 0)
-                    || (angle <= minDeg && power < 0)) return 0;
-            return Math.max(-TURRET_MAX_POWER, Math.min(TURRET_MAX_POWER, power));
-        }
     }
 
     // =========================================
@@ -1756,42 +1057,86 @@ public class Robot {
         targetRpm = baseRpm;
 
         if (shooterOn) {
-
-            if (FEED_BOOST_ENABLED && gateOpen) {
-                driveFeedingShooter(targetRpm + rpmTrim);
-            } else {
-                useHubShooterControl();
-                setShooterRpm(targetRpm + rpmTrim);
-            }
-
+            driveShooterToward(targetRpm + rpmTrim);
         } else {
-
-            shooterFeedBoost = false;
-            shooterCommandedPower = 0;
-            shooter.setPower(0);
+            stopShooterMotors();
         }
     }
 
     /**
-     * Gate open: full power while the flywheel is well below target (FEED_BOOST_ENTER_RPM, held
-     * until within FEED_BOOST_EXIT_RPM), otherwise the hub's own F + P law computed here, so the
-     * hold between shots matches the hub PIDF exactly.
+     * One FlywheelController step toward {@code rpm}; the same power goes to both motors. HYBRID
+     * (default): full power while the flywheel is well below target (FEED_BOOST_ENTER_RPM, held until
+     * within FEED_BOOST_EXIT_RPM), otherwise the F + P law the hub used to run, now in software
+     * whether the gate is open or closed (the hub's per-motor PIDF cannot drive two motors as one).
      */
-    private void driveFeedingShooter(double rpm) {
+    private void driveShooterToward(double rpm) {
         double measured = shooterRpm();
-        if (!shooterSoftwareControl) feedSamples = 0; // Fresh slope history for each gate opening.
-        shooterRpmSlope = recordFeedSample(System.nanoTime() / 1e6, measured);
-        double error = rpm - measured;
-        if (!Double.isFinite(error)) error = 0;
-        double controlError = feedControlError(error, shooterRpmSlope);
-        if (!shooterFeedBoost && controlError > FEED_BOOST_ENTER_RPM) shooterFeedBoost = true;
-        else if (shooterFeedBoost && controlError < FEED_BOOST_EXIT_RPM) shooterFeedBoost = false;
-        shooterCommandedPower = feedingShooterPower(rpm, controlError, shooterFeedBoost, shooterHubP, shooterHubF);
-        if (!shooterSoftwareControl) {
-            shooter.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER); // Raw power; the encoder still reads.
-            shooterSoftwareControl = true;
+        checkShooter2Direction(measured);
+        double power = flywheel.update(shooterClockMs.getAsDouble(), rpm, measured, shooterHubP, shooterHubF,
+                compensatedShooterF(SHOOTER_KS, batteryVolts));
+        if (shooter2DirectionFault) power = 0;
+        shooterSoftwareControl = true;
+        shooterFeedBoost = flywheel.boosting && !shooter2DirectionFault;
+        shooterRpmSlope = flywheel.slopeRpmS;
+        shooterCommandedPower = power;
+        setShooterPower(power);
+    }
+
+    /** Shooter off: both motors to zero and the controller (boost, slope history, stall guard) reset. */
+    public void stopShooterMotors() {
+        flywheel.reset();
+        shooterFeedBoost = false;
+        shooterSoftwareControl = false;
+        shooterCommandedPower = 0;
+        shooter2DirectionFault = false;
+        setShooterPower(0);
+    }
+
+    /** Same power to both flywheel motors; tries both even if one write fails, then rethrows. */
+    public void setShooterPower(double power) {
+        RuntimeException first = null;
+        try {
+            if (shooter != null) shooter.setPower(power);
+        } catch (RuntimeException e) {
+            first = e;
         }
-        shooter.setPower(shooterCommandedPower);
+        try {
+            if (shooter2 != null) shooter2.setPower(power);
+        } catch (RuntimeException e) {
+            if (first == null) first = e;
+        }
+        if (first != null) throw first;
+    }
+
+    /** Fault text for telemetry/logs, or "" when the flywheel is healthy. */
+    public String shooterFault() {
+        if (shooter2DirectionFault) return "SHOOTER2 DIRECTION: the motors spin opposite ways - flip Robot.SHOOTER2_DIRECTION (run Shooter Motor Check)";
+        if (flywheel.stalled) return "FLYWHEEL STALLED: power cut (motors fighting? encoder unplugged? jam?) - turn the shooter off and on";
+        return "";
+    }
+
+    /** "2 motors, encoders averaged" etc., for telemetry. */
+    public String shooterMotorStatus() {
+        if (shooter2 == null) return "1 motor (no " + SHOOTER2_NAME + " in config)";
+        return "2 motors, speed from " + shooterEncoderSource;
+    }
+
+    private void configureShooterMotor(DcMotorEx motor, DcMotorSimple.Direction direction) {
+        motor.setPower(0);
+        motor.setDirection(direction);
+        motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+    }
+
+    /** Both encoders turning fast in opposite directions means shooter2's direction setting is wrong. */
+    private void checkShooter2Direction(double primaryRpm) {
+        double second = shooter2EncoderRpm;
+        if (Double.isFinite(second) && Double.isFinite(primaryRpm)
+                && Math.abs(primaryRpm) > SHOOTER2_DIRECTION_CHECK_RPM
+                && Math.abs(second) > SHOOTER2_DIRECTION_CHECK_RPM
+                && Math.signum(primaryRpm) != Math.signum(second)) {
+            shooter2DirectionFault = true;
+        }
     }
 
     /*
@@ -1808,10 +1153,8 @@ public class Robot {
     public static double FEED_PREDICT_MIN_SLOPE_RPM_S = 1500;
     /** Slope is measured over at least this long so reading steps do not look like acceleration. */
     public static double FEED_SLOPE_WINDOW_MS = 50;
-    /** Flywheel speed-up rate while feeding (RPM/s), for telemetry/logs. */
+    /** Flywheel speed-up rate (RPM/s), for telemetry/logs. */
     public double shooterRpmSlope;
-    private final double[] feedT = new double[16], feedRpm = new double[16];
-    private int feedSamples, feedNext;
 
     /** Error the feeding controller acts on: the predicted error while clearly accelerating. */
     public static double feedControlError(double errorRpm, double slopeRpmS) {
@@ -1819,24 +1162,6 @@ public class Robot {
             return errorRpm - slopeRpmS * FEED_BOOST_LEAD_S;
         }
         return errorRpm;
-    }
-
-    /** Store one reading; returns RPM/s against the newest reading at least FEED_SLOPE_WINDOW_MS old (else 0). */
-    private double recordFeedSample(double nowMs, double rpm) {
-        double slope = 0;
-        for (int age = 0; age < feedSamples; age++) {
-            int i = ((feedNext - 1 - age) % feedT.length + feedT.length) % feedT.length;
-            double dt = nowMs - feedT[i];
-            if (dt >= FEED_SLOPE_WINDOW_MS) {
-                slope = (rpm - feedRpm[i]) / (dt / 1000.0);
-                break;
-            }
-        }
-        feedT[feedNext] = nowMs;
-        feedRpm[feedNext] = rpm;
-        feedNext = (feedNext + 1) % feedT.length;
-        feedSamples = Math.min(feedSamples + 1, feedT.length);
-        return Double.isFinite(slope) ? slope : 0;
     }
 
     /** Flywheel this far ABOVE target counts as not ready for the next ball (overshoot), RPM. */
@@ -1849,22 +1174,12 @@ public class Robot {
         return shooterFeedBoost || (Double.isFinite(over) && over > FEED_OVERSPEED_RPM);
     }
 
-    /** Feeding power: full while boosting, else the hub PIDF law (F*target + P*error) in software. */
+    /** HYBRID power: full while boosting, else the hub PIDF law (F*target + P*error). */
     public static double feedingShooterPower(double targetRpm, double errorRpm, boolean boost, double p, double f) {
         if (boost) return 1.0;
         double ticksPerRpm = SHOOTER_TICKS_PER_REV / 60.0;
         double power = (f * targetRpm * ticksPerRpm + p * errorRpm * ticksPerRpm) / HUB_PIDF_FULL_SCALE;
         return Range.clip(power, 0, 1);
-    }
-
-    /** Gate closed: hand the flywheel back to the hub velocity PIDF. */
-    private void useHubShooterControl() {
-        shooterFeedBoost = false;
-        shooterCommandedPower = Double.NaN;
-        if (shooterSoftwareControl) {
-            shooter.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-            shooterSoftwareControl = false;
-        }
     }
 
     /**
@@ -1911,17 +1226,37 @@ public class Robot {
         shooterHubF = f;
     }
 
+    /** Runs the flywheel toward {@code rpm} this loop (both motors). Call every loop, like updateShooter. */
     public void setShooterRpm(double rpm) {
-
-        shooter.setVelocity(
-                rpm * SHOOTER_TICKS_PER_REV / 60.0
-        );
+        driveShooterToward(rpm);
     }
 
+    /** Flywheel speed: both encoders averaged when shooter2's reads and agrees, else the primary. */
     public double shooterRpm() {
+        double primary = shooter.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
+        if (shooter2 == null) {
+            shooter2EncoderRpm = Double.NaN;
+            shooterEncoderSource = "primary";
+            return primary;
+        }
+        shooter2EncoderRpm = shooter2.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
+        boolean both = encodersAgree(primary, shooter2EncoderRpm);
+        shooterEncoderSource = both ? "both encoders" : "primary encoder only";
+        return combinedShooterRpm(primary, shooter2EncoderRpm);
+    }
 
-        return shooter.getVelocity()
-                * 60.0 / SHOOTER_TICKS_PER_REV;
+    /**
+     * Average of the two encoder speeds when averaging is on and they agree within
+     * SHOOTER2_AGREE_RPM; otherwise the primary (an unplugged encoder reads 0 and is ignored).
+     */
+    public static double combinedShooterRpm(double primaryRpm, double secondRpm) {
+        return encodersAgree(primaryRpm, secondRpm) ? 0.5 * (primaryRpm + secondRpm) : primaryRpm;
+    }
+
+    static boolean encodersAgree(double primaryRpm, double secondRpm) {
+        if (!SHOOTER2_ENCODER_AVERAGE || !Double.isFinite(secondRpm) || !Double.isFinite(primaryRpm)) return false;
+        if (secondRpm == 0 && primaryRpm != 0) return false; // Encoder not plugged in.
+        return Math.abs(primaryRpm - secondRpm) <= SHOOTER2_AGREE_RPM;
     }
 
     public boolean shooterAtSpeed() {
@@ -1935,7 +1270,7 @@ public class Robot {
 
     public boolean readyToShoot() {
 
-        return gateCalibrated() && aimedAtTarget() && shooterAtSpeed();
+        return gateCalibrated() && shooterAtSpeed();
     }
 
     public boolean gateCalibrated() {
@@ -2199,8 +1534,7 @@ public class Robot {
 
         drive(0, 0, 0);
 
-        turret.setPower(0);
-        shooter.setPower(0);
+        setShooterPower(0);
 
         intake.setPower(0);
         transmission.setPower(0);

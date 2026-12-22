@@ -23,7 +23,11 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Shooter PIDF tuner and burst logger. See TeamCode/SHOOTER_TUNING.md for the test procedure.
+ * Shooter tuner and burst logger. See TeamCode/SHOOTER_TUNING.md for the test procedure.
+ *
+ * Since 2026-12-17 the flywheel runs on FlywheelController (software, one power for both motors,
+ * "shooter" + optional "shooter2"), exactly like TeleOp V2 and AutoPath. START cycles the controller
+ * mode (HYBRID -> PIDF -> BANG_BANG); BACK still sets P to zero.
  *
  * Logs go to /sdcard/FIRST/java/src/Datalogs/ on the Control Hub:
  *  - shooter_burst_<time>.csv  every loop sample while recording (A)
@@ -67,6 +71,11 @@ public class FlywheelTuning extends OpMode {
     // =========================================
 
     private DcMotorEx shooter;
+    /** Optional second flywheel motor (null = single motor). */
+    private DcMotorEx shooter2;
+    private final FlywheelController controller = new FlywheelController();
+    private double commandedPower;
+    private String encoderSource = "primary";
     private DcMotorEx intake;
     private DcMotorEx transmission;
     private Servo gate;
@@ -162,6 +171,7 @@ public class FlywheelTuning extends OpMode {
                 DcMotorEx.class,
                 "shooter"
         );
+        shooter2 = hardwareMap.tryGet(DcMotorEx.class, Robot.SHOOTER2_NAME);
 
         transmission = hardwareMap.get(
                 DcMotorEx.class,
@@ -182,19 +192,9 @@ public class FlywheelTuning extends OpMode {
                 hardwareMap.appContext.getSharedPreferences(Robot.GATE_PREFERENCES, Context.MODE_PRIVATE));
         if (!gateController.calibrated()) gateController.release();
 
-        shooter.setDirection(
-                DcMotorSimple.Direction.REVERSE // Matches Robot (reversed 2026-11-23).
-        );
-
-        shooter.setZeroPowerBehavior(
-                DcMotor.ZeroPowerBehavior.FLOAT
-        );
-
-        shooter.setMode(
-                DcMotor.RunMode.RUN_USING_ENCODER
-        );
-
-        shooter.setPower(0);
+        // Same as Robot: raw power on both motors, the software controller closes the loop.
+        configureShooterMotor(shooter, Robot.SHOOTER_DIRECTION);
+        if (shooter2 != null) configureShooterMotor(shooter2, Robot.SHOOTER2_DIRECTION);
 
         long now = nanoTime();
         batteryVolts = readBatteryVoltage();
@@ -221,6 +221,8 @@ public class FlywheelTuning extends OpMode {
         telemetry.addLine("Flywheel Tuning Ready");
         telemetry.addData("Test RPMs", Arrays.toString(TEST_RPMS));
         telemetry.addLine("P starts at 0 | I=D=0");
+        telemetry.addData("Shooter motors", shooter2 != null ? "2 (shooter + " + Robot.SHOOTER2_NAME + ")"
+                : "1 (no " + Robot.SHOOTER2_NAME + " in config)");
         telemetry.addData("Start reference F", "%.2f (V2 TeleOp) at %.1f V", F, Robot.SHOOTER_F_REFERENCE_VOLTS);
         telemetry.addData("Battery", "%.2f V", batteryVolts);
         telemetry.addLine("START, then click LEFT STICK to run the flywheel; A records only");
@@ -232,7 +234,7 @@ public class FlywheelTuning extends OpMode {
 
         gateOpen = false;
         shooterOn = false;
-        shooter.setPower(0);
+        setShooterPower(0);
         gateController.commandSaved(false);
         transmission.setPower(0);
         intake.setPower(0);
@@ -257,9 +259,23 @@ public class FlywheelTuning extends OpMode {
         if (gainsChanged) applyPIDF();
     }
 
+    /** Voltage-compensated F for the software controller (nothing is written to the hub). */
     private void applyPIDF() {
         appliedF = Robot.compensatedShooterF(F, batteryVolts);
-        shooter.setVelocityPIDFCoefficients(P, 0, 0, appliedF);
+    }
+
+    private static void configureShooterMotor(DcMotorEx motor, DcMotorSimple.Direction direction) {
+        motor.setPower(0);
+        motor.setDirection(direction);
+        motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+    }
+
+    /** Same power to both flywheel motors. */
+    private void setShooterPower(double power) {
+        commandedPower = power;
+        shooter.setPower(power);
+        if (shooter2 != null) shooter2.setPower(power);
     }
 
     // =========================================
@@ -379,7 +395,9 @@ public class FlywheelTuning extends OpMode {
                             + "volley,"
                             + "dip_count,"
                             + "velocity_step_ticks,"
-                            + "event\n"
+                            + "event,"
+                            + "power,"
+                            + "mode\n"
             );
             savedPath = file.getAbsolutePath();
             loggingError = "";
@@ -433,7 +451,7 @@ public class FlywheelTuning extends OpMode {
                                     + "%.2f,%.2f,%.3f,"
                                     + "%.4f,%.4f,"
                                     + "%d,%d,%d,%d,%.3f,%.4f,%d,%.3f,%.3f,"
-                                    + "%.2f,%d,%d,%d,%s\n",
+                                    + "%.2f,%d,%d,%d,%s,%.3f,%s\n",
                             elapsedSeconds,
                             targetRpm,
                             actualRpm,
@@ -456,7 +474,9 @@ public class FlywheelTuning extends OpMode {
                             analyzer.volley,
                             analyzer.inVolley ? analyzer.dips : 0,
                             velocityStepTicks,
-                            event
+                            event,
+                            commandedPower,
+                            controller.mode
                     )
             );
             sampleCount++;
@@ -476,20 +496,20 @@ public class FlywheelTuning extends OpMode {
                 if (header) {
                     out.write("time_ms,volley,P,reference_f,applied_f,battery_v,target_rpm,baseline_rpm,"
                             + "launch_1,launch_2,launch_3,launch_4,dips,first_minus_last_launch,"
-                            + "min_rpm,drop_rpm,recovery_ms,sample_file\n");
+                            + "min_rpm,drop_rpm,recovery_ms,sample_file,mode\n");
                 }
                 StringBuilder launches = new StringBuilder();
                 for (int i = 0; i < 4; i++) {
                     launches.append(i < Math.min(analyzer.dips, BurstAnalyzer.MAX_DIPS)
                             ? String.format(Locale.US, "%.0f", analyzer.launchRpm[i]) : "").append(',');
                 }
-                out.write(String.format(Locale.US, "%d,%d,%.1f,%.4f,%.4f,%.2f,%.0f,%.0f,%s%d,%s,%.0f,%.0f,%s,%s%n",
+                out.write(String.format(Locale.US, "%d,%d,%.1f,%.4f,%.4f,%.2f,%.0f,%.0f,%s%d,%s,%.0f,%.0f,%s,%s,%s%n",
                         System.currentTimeMillis(), analyzer.volley, P, F, appliedF, batteryVolts,
                         analyzer.targetRpm, analyzer.baselineRpm, launches, analyzer.dips,
                         Double.isFinite(analyzer.launchSpread()) ? String.format(Locale.US, "%.0f", analyzer.launchSpread()) : "",
                         analyzer.minRpm, analyzer.drop(),
                         Double.isFinite(analyzer.recoveryMs) ? String.format(Locale.US, "%.0f", analyzer.recoveryMs) : "",
-                        recording ? new File(savedPath).getName() : ""));
+                        recording ? new File(savedPath).getName() : "", controller.mode));
             }
             volleyFilePath = file.getAbsolutePath();
         } catch (IOException | RuntimeException error) {
@@ -515,9 +535,15 @@ public class FlywheelTuning extends OpMode {
         trackLoopTime(nowNs);
 
         // Measure first, once per loop, from fresh bulk data.
-        double ticks = shooter.getVelocity();
-        double currentRpm = ticks * 60.0 / TICKS_PER_REV;
-        trackVelocityResolution(ticks);
+        double primaryTicks = shooter.getVelocity();
+        trackVelocityResolution(primaryTicks);
+        double currentRpm = primaryTicks * 60.0 / TICKS_PER_REV;
+        if (shooter2 != null) {
+            double secondRpm = shooter2.getVelocity() * 60.0 / TICKS_PER_REV;
+            encoderSource = Robot.encodersAgree(currentRpm, secondRpm) ? "both encoders" : "primary encoder only";
+            currentRpm = Robot.combinedShooterRpm(currentRpm, secondRpm);
+        }
+        double ticks = currentRpm * TICKS_PER_REV / 60.0;
 
         // Step size
         if (gamepad1.bWasPressed()) {
@@ -542,6 +568,9 @@ public class FlywheelTuning extends OpMode {
             presetIndex = -1;
             gainsChanged = true;
         }
+
+        // START (OPTIONS on a PS controller) cycles the controller: HYBRID -> PIDF -> BANG_BANG.
+        if (gamepad1.startWasPressed()) controller.mode = controller.mode.next();
 
         if (gamepad1.rightStickButtonWasPressed()) {
             presetIndex = (presetIndex + 1) % P_PRESETS.length;
@@ -578,8 +607,13 @@ public class FlywheelTuning extends OpMode {
         // =====================================
 
         if (gamepad1.leftStickButtonWasPressed()) shooterOn = !shooterOn;
-        if (shooterOn) shooter.setVelocity(targetRpm * TICKS_PER_REV / 60.0);
-        else shooter.setPower(0);
+        if (shooterOn) {
+            setShooterPower(controller.update(nowNs / 1e6, targetRpm, currentRpm, P, appliedF,
+                    Robot.compensatedShooterF(Robot.SHOOTER_KS, batteryVolts)));
+        } else {
+            controller.reset();
+            setShooterPower(0);
+        }
 
         if (gamepad1.xWasPressed()) {
             gateOpen = gateController.calibrated() && !gateOpen;
@@ -609,7 +643,7 @@ public class FlywheelTuning extends OpMode {
 
         String analysisEvent = analyzer.sample(nowNs / 1e6, currentRpm, targetRpm, burstActive);
         if (analysisEvent.contains("volley_end")) {
-            rememberSummary(analyzer.summary(P, F));
+            rememberSummary(controller.mode + " " + analyzer.summary(P, F));
             writeVolleySummary();
         }
 
@@ -658,6 +692,11 @@ public class FlywheelTuning extends OpMode {
         telemetry.addData("Target / actual / error", "%.0f / %.0f / %+.0f RPM",
                 targetRpm, currentRpm, currentRpm - targetRpm);
         telemetry.addData("Battery", "%.2f V", batteryVolts);
+        telemetry.addData("Controller", "%s (START cycles)  power %.2f%s", controller.mode, commandedPower,
+                controller.boosting ? "  BOOST" : "");
+        telemetry.addData("Motors", shooter2 != null ? "2, speed from " + encoderSource
+                : "1 (no " + Robot.SHOOTER2_NAME + " in config)");
+        if (controller.stalled) telemetry.addLine("FLYWHEEL STALLED: power cut. Motors fighting or encoder unplugged? Toggle the flywheel to retry.");
         telemetry.addData("P / reference F", "%.3f / %.4f  (step %s)", P, F,
                 String.format(Locale.US, step >= 1 ? "%.0f" : "%.4f", step));
         telemetry.addData("P preset", presetIndex >= 0 ? String.format(Locale.US, "%.0f (right stick: 90/150/180)",
@@ -689,7 +728,7 @@ public class FlywheelTuning extends OpMode {
         if (!loggingError.isEmpty()) telemetry.addData("Logging error", loggingError);
 
         telemetry.addLine("LEFT STICK flywheel | Y speed | B step | D-pad P/F | R-STICK P preset");
-        telemetry.addLine("A record | X gate | RB feed | LB mark | RT/LT load/eject | BACK P=0");
+        telemetry.addLine("A record | X gate | RB feed | LB mark | RT/LT load/eject | BACK P=0 | START mode");
         telemetry.addData("Gate calibration", gateController.calibrated()
                 ? gateController.usingCodeDefaults ? "code defaults" : "saved endpoints"
                 : "REQUIRED - run Gate Calibration; gate/feed disabled");
@@ -715,7 +754,7 @@ public class FlywheelTuning extends OpMode {
 
         if (recording) finishRecording(nanoTime());
 
-        shooter.setPower(0);
+        setShooterPower(0);
         transmission.setPower(0);
         intake.setPower(0);
 

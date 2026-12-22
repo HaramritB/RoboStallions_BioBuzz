@@ -8,25 +8,19 @@ import org.firstinspires.ftc.teamcode.Robot;
 
 /**
  * V2 competition TeleOp with the original one-person gamepad 1 controls:
- *  - RT/LT intake in/out, A shooter toggle, X gate toggle, Y auto-aim toggle, B center
+ *  - RT/LT intake in/out, A shooter toggle, X shooting sequence toggle
  *  - hold LB + tap D-pad left/right: shooting feed (transmission) speed -/+0.05 (shown on telemetry)
- *  - right stick X steers the chassis; with auto-aim ON a D-pad left/right TAP nudges the aim
- *    2 deg (kept until BACK or a re-localize); with auto-aim OFF held D-pad left/right jogs the turret
+ *  - right stick X steers the chassis
  *  - D-pad up/down trims 10 RPM (LB = 1 RPM), RB toggles flower, LB enables slow drive
  *  - left stick click freezes/unfreezes table RPM for calibration; while frozen, right stick click
  *    logs a point; otherwise right stick click re-localizes at the park corner (2026-11-14)
- *  - Back zeros turret (pointing BACKWARD) during INIT; after START it only clears RPM trim
- *  - turret aims purely from odometry at the fixed HIVE position (FieldAimV2 odometry-only);
- *    shot distance is the odometry range too (no Limelight since 2026-11-23). Turret zero is
- *    carried over from AutoPath.
- *  - RPM from a filtered distance; voltage-compensated F
- *  - rumble on gamepad 1 when ready to shoot; loop time on telemetry
+ *  - Back after START clears RPM trim
+ *  - RPM from a filtered distance (Limelight or odometry range to our HIVE CELL); voltage-compensated F
+ *  - rumble on gamepad 1 when flywheel is ready to shoot; loop time on telemetry
  */
 public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
 
     static final double SLOW_MODE_SCALE = 0.4;
-    static final double STICK_DEADBAND = 0.1;
-    static final double TURRET_JOG_POWER = 0.375; // Matches the original TeleOp (was 0.15).
     /** X opens the gate only when the flywheel is this close to its target (closing always works). */
     static final double GATE_OPEN_RPM = 50.0;
     static final double TELEMETRY_PERIOD_MS = 100;
@@ -80,8 +74,6 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
         ShooterCalibrationV2 calibration = new ShooterCalibrationV2();
         ShotLoggerV2 logger = new ShotLoggerV2();
         ShotTraceV2 shotTrace = ShotTraceV2.open(); // Per-loop flywheel/feed CSV while the shooter is on.
-        boolean autoAim = true;
-        boolean turretLocked = false; // Touchpad toggle: turret held at its starting position (encoder 0).
         double shootFeedPower = Robot.TRANSMISSION_SHOOT_POWER; // LB + D-pad left/right adjusts it.
         ShootingToggle shooting = new ShootingToggle();
         FeedJamGuardV2 jamGuard = new FeedJamGuardV2();
@@ -95,18 +87,12 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
             v2.readPinpoint();
             v2.readVision();
             v2.readBall();
-            if (operator.backWasPressed()) {
-                robot.zeroTurret();
-                v2.aim.clearTarget();
-            }
             flower.refresh();
             if (RobotV2.nowMs() - lastTelemetryMs >= TELEMETRY_PERIOD_MS) {
                 lastTelemetryMs = RobotV2.nowMs();
                 telemetry.addLine("===== BIOBUZZ V2 INIT =====");
                 telemetry.addData("Alliance", "%s (fixed by selected TeleOp)", robot.alliance);
                 telemetry.addData("Controls", "original one-person layout (gamepad 1)");
-                telemetry.addData("Turret zero", "%s; to re-zero: point turret BACKWARD, gamepad 1 BACK",
-                        v2.turretZeroSource);
                 v2.addTelemetry(telemetry);
                 robot.addGateTelemetry(telemetry);
                 telemetry.update();
@@ -144,33 +130,15 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                 boolean resetTrim = operator.backWasPressed();
                 boolean toggleCalibration = operator.leftStickButtonWasPressed();
                 if (toggleCalibration) calibration.toggle(Robot.rpmForDistance(v2.shotDistanceM));
-                if (resetTrim) { calibration.resetTrim(); v2.aim.aimTrimDeg = 0; } // BACK also clears the aim nudge.
+                if (resetTrim) calibration.resetTrim();
                 else calibration.adjust(trimUp, trimDown, operator.left_bumper);
                 if (trimUp != trimDown || resetTrim || toggleCalibration) sequencer.resetSpeedReadiness();
 
-                // ---------------- turret (right stick remains chassis steering)
-                if (operator.yWasPressed()) autoAim = !autoAim;
-                // Touchpad (PS4/PS5 controllers): toggle the turret lock at its starting position.
-                if (operator.touchpadWasPressed()) {
-                    turretLocked = toggledTurretLock(turretLocked, true);
-                    operator.rumbleBlips(turretLocked ? 1 : 2); // 1 blip = locked, 2 = back to aiming.
-                }
-                boolean centerTurret = turretCentered(operator.b, turretLocked);
+                // ---------------- shoot feed speed (LB + D-pad left/right)
                 boolean nudgeLeft = operator.dpadLeftWasPressed(), nudgeRight = operator.dpadRightWasPressed();
-                boolean feedSpeedMode = operator.left_bumper;
-                if (feedSpeedMode) {
+                if (operator.left_bumper) {
                     // Hold LB: D-pad left/right taps change the shooting feed (transmission) speed by 0.05.
                     shootFeedPower = adjustedShootFeedPower(shootFeedPower, nudgeLeft, nudgeRight);
-                    v2.driveTurret(autoAim, centerTurret, 0); // No aim nudge or jog while LB is held.
-                } else if (autoAim) {
-                    // Auto-aim on: a D-pad left/right TAP shifts the aim 2 deg and keeps it (like Meta^Infinity).
-                    v2.aim.aimTrimDeg = nudgedAimTrim(v2.aim.aimTrimDeg, nudgeLeft, nudgeRight);
-                    v2.driveTurret(true, centerTurret, 0);
-                } else {
-                    // Auto-aim off (Y): held D-pad left/right jogs the turret as before.
-                    double manual = manualTurretPower(operator);
-                    boolean manualActive = Math.abs(manual) > STICK_DEADBAND;
-                    v2.driveTurret(false, centerTurret, manualActive ? manual : 0);
                 }
 
                 // ---------------- gamepad 2 (optional, tuning): reversal before shots
@@ -209,7 +177,7 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                 double driverIntake = shooting.intakePower(heldIntake);
                 v2.shootingIndicator = shooting.active;
                 v2.refreshLed();
-                sequencer.update(now, false, false, v2.atSpeed(), v2.nearSpeed(), v2.aimed(),
+                sequencer.update(now, false, false, v2.atSpeed(), v2.nearSpeed(),
                         robot.gateCalibrated(), shooting.active, driverIntake);
                 if (robot.gateCalibrated()) {
                     robot.gateOpen = sequencer.gateOpen;
@@ -254,9 +222,9 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                     lastTelemetryMs = now;
                     telemetry.addData("READY", readyNow ? "YES - shoot" : !robot.shooterOn ? "shooter off (A)"
                             : !robot.gateCalibrated() ? "no: gate calibration"
-                            : !sequencer.speedStable ? String.format(java.util.Locale.US, "no: speed stability (+/-%.0f RPM for 150 ms)", SHOOTER_READY_TOLERANCE_RPM) : "no: turret aim");
-                    telemetry.addData("Shot", "%s; gate %s; auto-aim %s", sequencer.phase,
-                            sequencer.gateOpen ? "OPEN" : "CLOSED", autoAim ? "ON" : "OFF");
+                            : String.format(java.util.Locale.US, "no: speed stability (+/-%.0f RPM for 150 ms)", SHOOTER_READY_TOLERANCE_RPM));
+                    telemetry.addData("Shot", "%s; gate %s", sequencer.phase,
+                            sequencer.gateOpen ? "OPEN" : "CLOSED");
                     telemetry.addData("Speed stable", "%s (+/-%.0f RPM for %.0f ms); manual X/RT feed",
                             sequencer.speedStable ? "YES" : "NO", SHOOTER_READY_TOLERANCE_RPM, ShotSequencerV2.READY_STABLE_MS);
                     telemetry.addData("Shooting (X)", shooting.active
@@ -281,8 +249,6 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                                     sequencer.reliefMs, sequencer.reliefPower) : "");
                     telemetry.addData("Shot table log", logger.lastMessage);
                     telemetry.addData("Shot trace", "%s (%d rows)", shotTrace.fileName, shotTrace.rows);
-                    telemetry.addData("Turret lock", turretLocked
-                            ? "LOCKED at the starting position (touchpad to unlock)" : "off (touchpad to lock at the starting position)");
                     v2.addTelemetry(telemetry);
                     telemetry.addData("Pollen", robot.ballPresent ? "present (%.1f cm)" : "none (%.1f cm)",
                             robot.ballDistanceCm);
@@ -294,7 +260,6 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
             }
         } finally {
             robot.stop();
-            if (v2.cameraLog != null) v2.cameraLog.close();
             shotTrace.close();
         }
     }
@@ -383,29 +348,5 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
         double p = power + (fasterTap ? SHOOT_FEED_STEP : 0) - (slowerTap ? SHOOT_FEED_STEP : 0);
         p = Math.round(p * 100) / 100.0; // Keep clean 0.05 steps.
         return Math.max(SHOOT_FEED_MIN, Math.min(SHOOT_FEED_MAX, p));
-    }
-
-    /** Aim nudge per D-pad tap with auto-aim on, degrees (+ = right / clockwise). */
-    static final double AIM_NUDGE_DEG = 2.0;
-
-    /** D-pad left taps move the aim left (counterclockwise), right taps move it right. */
-    /** Touchpad tap flips the turret lock (team request 2026-12-06). */
-    static boolean toggledTurretLock(boolean locked, boolean touchpadTap) {
-        return touchpadTap != locked;
-    }
-
-    /** The turret goes to its starting position while B is held (as before) or while the lock is on. */
-    static boolean turretCentered(boolean bHeld, boolean locked) {
-        return bHeld || locked;
-    }
-
-    static double nudgedAimTrim(double trimDeg, boolean leftTap, boolean rightTap) {
-        double t = Double.isFinite(trimDeg) ? trimDeg : 0;
-        return t + (rightTap ? AIM_NUDGE_DEG : 0) - (leftTap ? AIM_NUDGE_DEG : 0);
-    }
-
-    static double manualTurretPower(Gamepad pad) {
-        int direction = (pad.dpad_right ? 1 : 0) - (pad.dpad_left ? 1 : 0);
-        return direction * TURRET_JOG_POWER;
     }
 }

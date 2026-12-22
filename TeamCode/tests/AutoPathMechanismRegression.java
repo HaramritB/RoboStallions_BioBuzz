@@ -39,7 +39,7 @@ public final class AutoPathMechanismRegression {
         double shotRpm=Double.NaN; // Fixed RPM of the active volley (NaN: distance table).
         @Override public void setShotRpm(double rpm) { shotRpm=rpm; }
         @Override public BioBuzzAutoMechanisms.Observation observe() {
-            return new BioBuzzAutoMechanisms.Observation(ball,shots,0,valid);
+            return new BioBuzzAutoMechanisms.Observation(ball,shots,valid);
         }
         @Override public void control(BioBuzzAutoMechanisms.Kind request) {
             controls++;

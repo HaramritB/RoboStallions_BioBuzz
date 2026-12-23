@@ -1,4 +1,3 @@
-
 package org.firstinspires.ftc.teamcode;
 
 import android.content.Context;
@@ -109,19 +108,20 @@ public class Robot {
     public static final double SHOOTER_RPM_TOLERANCE = 100.0;
     public static final double RPM_TRIM_STEP = 50.0;
 
-    public static final double SHOOTER_P = 320.0;
+    // Flywheel Tuning result 2026-12-22 (HYBRID): P=180.0, reference F=13.6014 at 13.3 V.
+    public static final double SHOOTER_P = 180.0;
     public static final double SHOOTER_I = 0.0;
     public static final double SHOOTER_D = 0.0;
-    public static final double SHOOTER_F = 11.9598;
+    public static final double SHOOTER_F = 13.6014;
     /** F is expressed at this fixed reference voltage; the tuner and V2 use the same scale. */
     public static final double SHOOTER_F_REFERENCE_VOLTS = 13.3;
     /**
-     * V2 TeleOp's trial shooter tune (reference F at SHOOTER_F_REFERENCE_VOLTS). Flywheel Tuning
-     * starts from this F, so tuner results and V2 TeleOp stay on the same numbers. Original
-     * OpModes and V2 Auto keep SHOOTER_P / SHOOTER_F above.
+     * V2 TeleOp uses the same measured tune as SHOOTER_P / SHOOTER_F above.
+     * F is the reference value at SHOOTER_F_REFERENCE_VOLTS, not the live voltage-compensated F.
+     * Flywheel Tuning starts from this F so tuner results and V2 TeleOp use the same scale.
      */
-    public static final double V2_TELEOP_SHOOTER_P = 320.0; // 90 before 2026-11-12; 180 looked better on video.
-    public static final double V2_TELEOP_SHOOTER_F = 11.9598;
+    public static final double V2_TELEOP_SHOOTER_P = 180.0;
+    public static final double V2_TELEOP_SHOOTER_F = 13.6014;
 
     // ---- Feeding flywheel controller (2026-11-24) -------------------------------------------
     /*

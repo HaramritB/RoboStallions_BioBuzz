@@ -140,7 +140,7 @@ public final class BioBuzzAutoMechanisms {
     }
 
     public static BioBuzzAutoMechanisms initialize(HardwareMap map, Robot.Alliance alliance,
-                                                  DoubleSupplier headingCw, DoubleSupplier turnRateCw) {
+                                                   DoubleSupplier headingCw, DoubleSupplier turnRateCw) {
         BioBuzzAutoMechanisms result=initialize(map,alliance);
         RobotHardware port=(RobotHardware)result.hardware;
         port.headingCw=headingCw; port.turnRateCw=turnRateCw;
@@ -149,8 +149,8 @@ public final class BioBuzzAutoMechanisms {
 
     /** Also passes the Pedro position (inches) for odometry-based shot distance when tags are not visible. */
     public static BioBuzzAutoMechanisms initialize(HardwareMap map, Robot.Alliance alliance,
-                                                  DoubleSupplier headingCw, DoubleSupplier turnRateCw,
-                                                  DoubleSupplier xIn, DoubleSupplier yIn) {
+                                                   DoubleSupplier headingCw, DoubleSupplier turnRateCw,
+                                                   DoubleSupplier xIn, DoubleSupplier yIn) {
         BioBuzzAutoMechanisms result=initialize(map,alliance,headingCw,turnRateCw);
         RobotHardware port=(RobotHardware)result.hardware;
         port.xIn=xIn; port.yIn=yIn;
@@ -230,7 +230,7 @@ public final class BioBuzzAutoMechanisms {
         if (closed) return;
         if (commandActive && activeShotDuration>0 && burstStarted>=0 && !burstCompleted
                 && ((activeClock.getAsLong()-burstStarted)/1e9>=activeShotDuration
-                    || hardware.burstFinishedEarly(activeShotCount))) {
+                || hardware.burstFinishedEarly(activeShotCount))) {
             burstCompleted=true;
             request=Kind.NONE;
             hardware.stopFeed(); // End feeding before another actuator write, even if no four sensor edges occurred.
@@ -396,6 +396,16 @@ public final class BioBuzzAutoMechanisms {
     public void setAlliance(Robot.Alliance alliance) {
         if (hardware instanceof RobotHardware) ((RobotHardware) hardware).robot.alliance = alliance;
     }
+    /**
+     * True when the latest sensor observation contains a fresh matching-alliance AprilTag.
+     * Uses Robot.targetFresh rather than the briefly retained targetVisible state.
+     * Call observe() or update() first; this accessor never reads hardware or commands outputs.
+     */
+    public boolean hasFreshAprilTag() {
+        return !closed && hardware instanceof RobotHardware
+                && ((RobotHardware) hardware).robot.targetFresh;
+    }
+
     public String diagnostics() {
         String detail=hardware==null ? "inactive" : hardware.diagnostics();
         if (commandActive && activeShotDuration>0) {
@@ -614,7 +624,7 @@ public final class BioBuzzAutoMechanisms {
             double distanceRpm=Double.isFinite(fixedShotRpm) ? fixedShotRpm : Robot.rpmForDistance(filteredDistance(now));
             double baseRpm=continuous
                     ? (Double.isFinite(continuousFeedRpm) ? continuousFeedRpm
-                       : Double.isFinite(lastVolleyRpm) ? lastVolleyRpm : distanceRpm)
+                    : Double.isFinite(lastVolleyRpm) ? lastVolleyRpm : distanceRpm)
                     : latched ? burstBaseRpm : distanceRpm;
             robot.shooterOn=spin;
             robot.updateShooter(baseRpm);
@@ -652,7 +662,7 @@ public final class BioBuzzAutoMechanisms {
                 // ...and, with the intake always on, until the reversal off the gate has finished.
                 if (phase==Phase.GATE_OPENING
                         && (now-gateOpenedAt)/1e9>=Math.max(BioBuzzAutoConfig.GATE_OPEN_WAIT_SECONDS,
-                                intakeAlways ? BioBuzzAutoConfig.GATE_RELIEF_SECONDS : 0)) {
+                        intakeAlways ? BioBuzzAutoConfig.GATE_RELIEF_SECONDS : 0)) {
                     phase=Phase.FEEDING;
                     previousBurstBall=robot.ballPresent;
                 }

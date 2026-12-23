@@ -11,10 +11,12 @@ import org.firstinspires.ftc.teamcode.Robot;
  *  - RT/LT intake in/out, A shooter toggle, X shooting sequence toggle
  *  - hold LB + tap D-pad left/right: shooting feed (transmission) speed -/+0.05 (shown on telemetry)
  *  - right stick X steers the chassis
+ *  - Y turns the whole robot to center the HIVE's AprilTags and keeps it there (RobotAlignV2) while the
+ *    left stick still drives; Y again or the right stick stops it. D-pad left/right nudges that aim
  *  - D-pad up/down trims 10 RPM (LB = 1 RPM), RB toggles flower, LB enables slow drive
  *  - left stick click freezes/unfreezes table RPM for calibration; while frozen, right stick click
  *    logs a point; otherwise right stick click re-localizes at the park corner (2026-11-14)
- *  - Back after START clears RPM trim
+ *  - Back after START clears RPM trim and the aim nudge
  *  - RPM from a filtered distance (Limelight or odometry range to our HIVE CELL); voltage-compensated F
  *  - rumble on gamepad 1 when flywheel is ready to shoot; loop time on telemetry
  */
@@ -77,6 +79,7 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
         double shootFeedPower = Robot.TRANSMISSION_SHOOT_POWER; // LB + D-pad left/right adjusts it.
         ShootingToggle shooting = new ShootingToggle();
         FeedJamGuardV2 jamGuard = new FeedJamGuardV2();
+        RobotAlignV2 align = new RobotAlignV2();
         boolean flowerOn = false;
         boolean wasReady = false;
         double lastTelemetryMs = Double.NEGATIVE_INFINITY;
@@ -118,9 +121,11 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                 flower.refresh();
 
                 // ---------------- driver 1: drive + hold-to-run intake (hold RT in / hold LT out)
+                // Y: the robot turns itself to the HIVE tags; the right stick takes the turning back.
                 double scale = gamepad1.left_bumper ? SLOW_MODE_SCALE : 1.0;
+                if (operator.yWasPressed()) align.toggle();
                 robot.drive(-gamepad1.left_stick_y * scale, gamepad1.left_stick_x * scale,
-                        gamepad1.right_stick_x * scale);
+                        align.turn(now, v2, gamepad1.right_stick_x, scale));
                 double heldIntake = intakePower(operator);
 
                 // RT/LT belong exclusively to intake in the original one-person layout.
@@ -130,15 +135,19 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                 boolean resetTrim = operator.backWasPressed();
                 boolean toggleCalibration = operator.leftStickButtonWasPressed();
                 if (toggleCalibration) calibration.toggle(Robot.rpmForDistance(v2.shotDistanceM));
-                if (resetTrim) calibration.resetTrim();
-                else calibration.adjust(trimUp, trimDown, operator.left_bumper);
+                if (resetTrim) {
+                    calibration.resetTrim();
+                    align.clearNudge();
+                } else calibration.adjust(trimUp, trimDown, operator.left_bumper);
                 if (trimUp != trimDown || resetTrim || toggleCalibration) sequencer.resetSpeedReadiness();
 
-                // ---------------- shoot feed speed (LB + D-pad left/right)
+                // ---------------- shoot feed speed (LB + D-pad left/right) or aim nudge (without LB)
                 boolean nudgeLeft = operator.dpadLeftWasPressed(), nudgeRight = operator.dpadRightWasPressed();
                 if (operator.left_bumper) {
                     // Hold LB: D-pad left/right taps change the shooting feed (transmission) speed by 0.05.
                     shootFeedPower = adjustedShootFeedPower(shootFeedPower, nudgeLeft, nudgeRight);
+                } else if (align.active) {
+                    align.nudge(nudgeLeft, nudgeRight);
                 }
 
                 // ---------------- gamepad 2 (optional, tuning): reversal before shots
@@ -160,8 +169,10 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                     if (!calibration.enabled()) {
                         // Not calibrating: right stick click re-localizes at the park corner.
                         // One long rumble = re-localized; two short blips = refused (reason on telemetry).
-                        if (v2.relocalizeAtParkCorner()) operator.rumble(300);
-                        else operator.rumbleBlips(2);
+                        if (v2.relocalizeAtParkCorner()) {
+                            align.poseReset();
+                            operator.rumble(300);
+                        } else operator.rumbleBlips(2);
                     } else if (!Double.isFinite(v2.shotDistanceM)) {
                         logger.lastMessage = "Point not logged: need a valid odometry pose (shot distance)";
                     } else {
@@ -213,7 +224,9 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                 shotTrace.loop(v2, shooting.active, sequencer, transmissionCmd, shootFeedPower, intakeCmd,
                         jamGuard.jammed);
 
-                boolean readyNow = robot.shooterOn && sequencer.ready && robot.gateCalibrated();
+                // With the alignment on, READY (and its rumble) also waits for the robot to be centered.
+                boolean aimed = !align.active || align.centered;
+                boolean readyNow = robot.shooterOn && sequencer.ready && robot.gateCalibrated() && aimed;
                 if (readyNow && !wasReady) operator.rumble(200);
                 wasReady = readyNow;
 
@@ -222,7 +235,9 @@ public abstract class BioBuzzTeleOpV2 extends LinearOpMode {
                     lastTelemetryMs = now;
                     telemetry.addData("READY", readyNow ? "YES - shoot" : !robot.shooterOn ? "shooter off (A)"
                             : !robot.gateCalibrated() ? "no: gate calibration"
+                            : !aimed ? "no: not centered on the HIVE tags"
                             : String.format(java.util.Locale.US, "no: speed stability (+/-%.0f RPM for 150 ms)", SHOOTER_READY_TOLERANCE_RPM));
+                    telemetry.addData("Align (Y)", align.telemetry());
                     telemetry.addData("Shot", "%s; gate %s", sequencer.phase,
                             sequencer.gateOpen ? "OPEN" : "CLOSED");
                     telemetry.addData("Speed stable", "%s (+/-%.0f RPM for %.0f ms); manual X/RT feed",

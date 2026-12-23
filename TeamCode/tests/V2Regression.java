@@ -31,6 +31,8 @@ public final class V2Regression {
 
     public static void main(String[] args) {
         hiveTargeting();
+        robotAlign();
+        robotAlignSimulation();
         onePersonControls();
         flowerCommands();
         feedJamGuard();
@@ -297,6 +299,151 @@ public final class V2Regression {
         hive.update(Arrays.asList(tag(40, Double.NaN, 3, 2)), Robot.Alliance.BLUE);
         check(hive.cell == HiveTargetV2.Cell.NONE, "Non-finite tx is ignored");
     }
+
+    // ================================================================ whole-robot alignment (Y)
+
+    /** One loop: pose, and a new camera frame showing the blue far cluster centered at tx (NaN: no new frame). */
+    static double alignLoop(RobotAlignV2 align, RobotV2 v2, double nowMs, double xIn, double headingDeg,
+                            double centerTx, double ageMs, double stick) {
+        v2.setPose(xIn, 20, Math.toRadians(headingDeg), 0, true);
+        v2.frameFresh = Double.isFinite(centerTx);
+        v2.frameAgeMs = ageMs;
+        if (v2.frameFresh) {
+            v2.hive.update(Arrays.asList(tag(38, centerTx + 4, 5, 1.6), tag(39, centerTx + 0.42 * 4, 5, 1.6),
+                    tag(40, centerTx - 0.42 * 4, 5, 1.6), tag(41, centerTx - 4, 5, 1.6)), Robot.Alliance.BLUE);
+        }
+        return align.turn(nowMs, v2, stick, 0.4);
+    }
+
+    static void robotAlign() {
+        double none = Double.NaN;
+        RobotV2 v2 = new RobotV2();
+        RobotAlignV2 align = new RobotAlignV2();
+        near(alignLoop(align, v2, 0, 50, 90, 10, 0, 0.5), 0.2, 1e-9, "Align off: the right stick turns the robot (slow mode applied)");
+        near(alignLoop(align, v2, 10, 50, 90, 10, 0, 0), 0, 0, "Align off: tags never turn the robot");
+
+        align.toggle();
+        near(alignLoop(align, v2, 20, 50, 90, none, 0, 0), 0, 0, "Y with no tags seen yet: no turn");
+        check(!align.centered && align.state.startsWith("NO TAGS"), "...and telemetry says why");
+        check(alignLoop(align, v2, 30, 50, 90, 10, 0, 0) > 0, "Tags right of center: turn clockwise (right)");
+        near(align.errorDeg, 10, 1e-6, "Error is the tag offset");
+        check(alignLoop(align, v2, 40, 50, 90, -10, 0, 0) < 0, "Tags left of center: turn counterclockwise (left)");
+
+        // Tags blink out mid-volley: the heading goal holds while the robot is on the spot.
+        alignLoop(align, v2, 50, 50, 90, 10, 0, 0);
+        alignLoop(align, v2, 5000, 50, 84, none, 0, 0);
+        near(align.errorDeg, 4, 1e-6, "Without tags the Pinpoint heading carries the aim (6 deg turned of 10)");
+        alignLoop(align, v2, 5010, 50, 80, none, 0, 0);
+        check(align.centered, "Reaching the remembered heading counts as centered");
+        near(alignLoop(align, v2, 5020, 54, 80, none, 0, 0), 0, 0, "Driven 4 in without tags: the old direction is dropped");
+        check(!align.centered && align.state.startsWith("NO TAGS"), "...and it is not centered any more");
+
+        // The picture is old by the time it arrives: use the heading from when it was taken.
+        align.off();
+        align.toggle();
+        for (int i = 0; i <= 10; i++) alignLoop(align, v2, 6000 + 10 * i, 50, 90 - i, none, 0, 0); // 100 deg/s right
+        alignLoop(align, v2, 6110, 50, 79, 20, 55, 0); // Taken at t=6055, heading 84.5.
+        near(align.errorDeg, 20 - 5.5, 1e-6, "Turning done since the picture was taken is not repeated");
+        alignLoop(align, v2, 6120, 50, 79, 3, 400, 0);
+        near(align.errorDeg, 14.5, 1e-6, "A stale frame is ignored");
+
+        // One edge tag alone is off to the side: it can start a turn but not replace a held center.
+        v2.frameFresh = true;
+        v2.frameAgeMs = 0;
+        v2.hive.update(Arrays.asList(tag(38, 18, 5, 1.6)), Robot.Alliance.BLUE);
+        align.turn(6130, v2, 0, 1);
+        near(align.errorDeg, 14.5, 1e-6, "A single tag does not replace the held cluster center");
+        align.off();
+        align.toggle();
+        align.turn(6140, v2, 0, 1);
+        near(align.errorDeg, 18, 1e-6, "A single tag alone still starts the turn");
+
+        // Nudge.
+        align.off();
+        align.toggle();
+        alignLoop(align, v2, 7000, 50, 90, 0, 0, 0);
+        check(align.centered, "On target: centered");
+        align.nudge(false, true);
+        check(alignLoop(align, v2, 7010, 50, 90, 0, 0, 0) > 0, "D-pad right moves the aim right at once");
+        align.nudge(true, false);
+        align.nudge(true, false);
+        check(alignLoop(align, v2, 7020, 50, 90, 0, 0, 0) < 0, "D-pad left moves it left");
+        align.clearNudge();
+        near(alignLoop(align, v2, 7030, 50, 90, 0, 0, 0), 0, 0, "BACK clears the nudge");
+
+        // The right stick always wins.
+        near(alignLoop(align, v2, 7040, 50, 90, 10, 0, 1), 0.4, 1e-9, "Right stick: the driver turns the robot");
+        check(!align.active, "...and that switches the alignment off");
+        align.toggle();
+        near(alignLoop(align, v2, 7050, 50, 90, 10, 0, 1), 0.4, 1e-9, "Stick still held when Y is pressed: driver turns");
+        check(align.active, "...but the alignment stays on, waiting for the release");
+        check(alignLoop(align, v2, 7060, 50, 90, 10, 0, 0) > 0, "Stick released: the alignment takes over");
+        align.toggle();
+        check(!align.active && alignLoop(align, v2, 7070, 50, 90, 10, 0, 0) == 0, "Second Y switches it off");
+
+        align.toggle();
+        alignLoop(align, v2, 7080, 50, 90, 10, 0, 0);
+        v2.setPose(50, 20, none, 0, true);
+        near(align.turn(7090, v2, 0, 1), 0, 0, "No Pinpoint: no automatic turning");
+        check(!align.centered, "...and never centered");
+    }
+
+    /**
+     * Chassis turn model: speed follows power with a lag, minus friction; 30 fps camera, 80 ms old frames,
+     * +/-0.3 deg noise. The real robot is unknown, so weak to strong drivetrains must all settle.
+     */
+    static void robotAlignSimulation() {
+        for (double degSPerPower : new double[]{200, 350, 500}) {
+            for (double lagS : new double[]{0.08, 0.15, 0.25}) {
+                for (double friction : new double[]{0.03, 0.07}) {
+                    for (double start : new double[]{-24, -8, 3, 15, 24}) {
+                        String name = String.format(java.util.Locale.US, "Align sim %.0f deg/s, lag %.2f s, friction %.2f, start %+.0f deg",
+                                degSPerPower, lagS, friction, start);
+                        double[] r = simulateAlign(degSPerPower, lagS, friction, start);
+                        check(r[0] <= 1.5, name + ": settles within 1.5 s (" + r[0] + ")");
+                        check(Math.abs(r[1]) <= RobotAlignV2.RESUME_DEG, name + ": ends centered (" + r[1] + " deg)");
+                        check(r[2] <= 2.0, name + ": overshoot stays small (" + r[2] + " deg)");
+                    }
+                }
+            }
+        }
+    }
+
+    /** @return {time it became centered for good (s), final true error (deg), overshoot past center (deg)} */
+    static double[] simulateAlign(double degSPerPower, double lagS, double friction, double startDeg) {
+        java.util.Random random = new java.util.Random(1);
+        RobotAlignV2 align = new RobotAlignV2();
+        RobotV2 v2 = new RobotV2();
+        align.toggle();
+        double error = startDeg, rate = 0, centeredAt = Double.POSITIVE_INFINITY, overshoot = 0;
+        java.util.ArrayDeque<Double> past = new java.util.ArrayDeque<>(); // True error, one per ms.
+        for (int ms = 0; ms < 4000; ms++) {
+            past.addLast(error);
+            if (past.size() > 81) past.removeFirst();
+            if (ms % 15 == 0) { // One TeleOp loop.
+                v2.setPose(50, 20, Math.toRadians(90 + error), Math.toRadians(-rate), true); // 90 = on target.
+                v2.frameFresh = ms % 30 == 0 && ms > 80 && Math.abs(past.peekFirst()) < 27;
+                v2.frameAgeMs = 80;
+                if (v2.frameFresh) {
+                    double tx = past.peekFirst() + 0.6 * random.nextDouble() - 0.3;
+                    v2.hive.update(Arrays.asList(tag(38, tx + 4, 5, 1.6), tag(41, tx - 4, 5, 1.6)), Robot.Alliance.BLUE);
+                }
+                simPower = align.turn(ms, v2, 0, 1);
+                if (!align.centered) centeredAt = Double.POSITIVE_INFINITY;
+                else if (Double.isInfinite(centeredAt)) centeredAt = ms / 1000.0;
+            }
+            double drive = Math.abs(rate) > 1 ? simPower - Math.copySign(friction, rate)
+                    : Math.abs(simPower) > friction ? simPower - Math.copySign(friction, simPower) : 0;
+            double previous = rate;
+            rate += (degSPerPower * drive - rate) / (1000 * lagS);
+            if (previous * rate < 0 && Math.abs(simPower) <= friction) rate = 0; // Friction stops it, never reverses it.
+            error -= rate / 1000;
+            overshoot = Math.max(overshoot, -Math.signum(startDeg) * error);
+        }
+        return new double[]{centeredAt, error, overshoot};
+    }
+
+    static double simPower;
 
     // ================================================================ distance filter
 

@@ -92,7 +92,21 @@ public final class MechanismIsolationRegression {
         for (String name:new String[]{"intake","transmission","shooter"}) {
             check(only.motors.get(name).trace.equals(whole.motors.get(name).trace),"TeleOp and Auto retain identical initialization for " + name);
         }
-        check(whole.motors.get("frontleft").trace.toString().contains("REVERSE"),"Whole Robot init retains old drivetrain direction");
+        // TeleOp (Robot.drive) and Autonomous (Pedro, Constants.java) must turn every wheel the same way. Robot.drive
+        // negates its left powers and Pedro does not, so their direction settings differ on the left (2026-12-22).
+        robot.drive(0.5,0,0);
+        com.qualcomm.robotcore.hardware.DcMotorSimple.Direction[] pedro={
+                org.firstinspires.ftc.teamcode.Constants.drivetrainConfig.frontLeftDirection.get(),
+                org.firstinspires.ftc.teamcode.Constants.drivetrainConfig.frontRightDirection.get(),
+                org.firstinspires.ftc.teamcode.Constants.drivetrainConfig.backLeftDirection.get(),
+                org.firstinspires.ftc.teamcode.Constants.drivetrainConfig.backRightDirection.get()};
+        String[] wheels={"frontleft","frontright","backleft","backright"};
+        for (int i=0;i<wheels.length;i++) {
+            boolean teleOpBackward=whole.motors.get(wheels[i]).trace.toString().contains("REVERSE")
+                    ^ whole.motors.get(wheels[i]).power<0;
+            check(teleOpBackward==(pedro[i]==com.qualcomm.robotcore.hardware.DcMotorSimple.Direction.REVERSE),
+                    "Driving forward, TeleOp and Autonomous turn "+wheels[i]+" the same way");
+        }
         check(whole.motors.get("intake").trace.toString().contains("REVERSE")
                         && !whole.motors.get("intake").trace.toString().contains("FORWARD"),
                 "Intake direction is REVERSE for every OpMode (reversed 2026-11-23): "+whole.motors.get("intake").trace);
@@ -217,7 +231,7 @@ public final class MechanismIsolationRegression {
                 "Gate stays CLOSED from INIT before shooting; no cycling while spinning up");
         check(!port.robot.gateOpen && map.motors.get("intake").power==0 && map.motors.get("transmission").power==0,
                 "Gate closed and both feed motors stopped below target RPM");
-        map.motors.get("shooter").velocity=ticks(3235);
+        map.motors.get("shooter").velocity=ticks(3050);
         tick.run();
         check(!port.robot.gateOpen,"A single in-band sample must not open the gate");
         long opened=openGate(port,now,tick);
@@ -241,7 +255,7 @@ public final class MechanismIsolationRegression {
         check(map.motors.get("intake").power==intakeReference
                         && map.motors.get("transmission").power==Math.signum(transmissionReference)*Robot.TRANSMISSION_SHOOT_POWER,
                 "Both feed motors keep running through RPM dips (pause off)");
-        map.motors.get("shooter").velocity=ticks(3235);
+        map.motors.get("shooter").velocity=ticks(3050);
         tick.run();
         for(int ball=1;ball<=4;ball++) {
             port.robot.ballPresent=true; tick.run();
@@ -270,8 +284,8 @@ public final class MechanismIsolationRegression {
         MapFixture map=new MapFixture();
         long[] now={1_000_000_000L};
         BioBuzzAutoMechanisms.RobotHardware port=shootingPort(map,()->now[0]);
-        double[] distances={1.43,1.58,1.95,1.455,1.605};
-        double[] rpm={3025,3100,3235,3042.5,3117.5};
+        double[] distances={1.41,1.55,1.95,1.43,1.52};
+        double[] rpm={2960,3000,3050,2965,2990};
         for(int i=0;i<distances.length;i++) {
             port.robot.targetDistanceMeters=distances[i];
             for(int frame=0;frame<BioBuzzAutoConfig.DISTANCE_FILTER_SAMPLES;frame++) {
@@ -283,12 +297,12 @@ public final class MechanismIsolationRegression {
         }
         port.robot.targetDistanceMeters=1.39;
         now[0]+=STEP_NS; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
-        check(Math.abs(port.robot.targetRpm-3117.5)<1e-8,"One outlier distance frame cannot change the calibrated RPM");
-        port.robot.targetDistanceMeters=1.605;
+        check(Math.abs(port.robot.targetRpm-2990)<1e-8,"One outlier distance frame cannot change the calibrated RPM");
+        port.robot.targetDistanceMeters=1.52;
         now[0]+=STEP_NS; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         port.robot.targetFresh=false; port.robot.targetDistanceMeters=Double.NaN;
         now[0]+=500_000_000L; port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
-        check(Math.abs(port.robot.targetRpm-3117.5)<1e-8,"A brief tag dropout holds the last calibrated distance RPM");
+        check(Math.abs(port.robot.targetRpm-2990)<1e-8,"A brief tag dropout holds the last calibrated distance RPM");
         now[0]+=(long)(BioBuzzAutoConfig.DISTANCE_HOLD_SECONDS*1e9); port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         check(port.robot.targetRpm==Robot.TELEOP_DEFAULT_RPM,"A stale distance falls back to TeleOp's no-tag table default");
         port.close();
@@ -300,20 +314,20 @@ public final class MechanismIsolationRegression {
         BioBuzzAutoMechanisms.RobotHardware port=shootingPort(map,()->now[0]);
         Runnable shoot=()->port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         shoot.run();
-        // The old +/-100 RPM single-sample check would accept 3136 for a 3235 target.
-        map.motors.get("shooter").velocity=ticks(3136);
+        // The old +/-100 RPM single-sample check would accept 2951 for a 3050 target.
+        map.motors.get("shooter").velocity=ticks(2951);
         for(int i=0;i<25;i++) { now[0]+=STEP_NS; shoot.run(); }
         check(!port.robot.gateOpen && map.motors.get("intake").power==0 && map.motors.get("transmission").power==0,
                 "A flywheel still 99 RPM below target cannot release balls");
-        map.motors.get("shooter").velocity=ticks(3235);
+        map.motors.get("shooter").velocity=ticks(3050);
         for(int i=0;i<10;i++) { now[0]+=STEP_NS; shoot.run(); }
         check(!port.robot.gateOpen,"A brief crossing through target RPM is not stable readiness");
-        map.motors.get("shooter").velocity=ticks(3184);
+        map.motors.get("shooter").velocity=ticks(2999);
         now[0]+=STEP_NS; shoot.run();
-        map.motors.get("shooter").velocity=ticks(3336);
+        map.motors.get("shooter").velocity=ticks(3151);
         now[0]+=STEP_NS; shoot.run();
         check(!port.robot.gateOpen,"RPM dips and overshoot reset the qualifying window");
-        map.motors.get("shooter").velocity=ticks(3235);
+        map.motors.get("shooter").velocity=ticks(3050);
         for(int i=0;i<14;i++) { now[0]+=STEP_NS; shoot.run(); }
         check(!port.robot.gateOpen,"Require the complete stable-speed duration after a disturbance");
         now[0]+=200_000_000L; shoot.run();
@@ -323,23 +337,23 @@ public final class MechanismIsolationRegression {
         // A 100-RPM trim change must restart qualification. The new table's entire 20-RPM
         // spread is inside Auto's +/-50 window and intentionally below its 25-RPM reset threshold.
         port.robot.rpmTrim=-100;
-        map.motors.get("shooter").velocity=ticks(3135);
+        map.motors.get("shooter").velocity=ticks(2950);
         long targetChanged=-1;
         for(int i=0;i<40 && !port.robot.gateOpen;i++) {
             now[0]+=STEP_NS; shoot.run();
-            if(targetChanged<0 && port.robot.targetRpm+port.robot.rpmTrim==3135) targetChanged=now[0];
+            if(targetChanged<0 && port.robot.targetRpm+port.robot.rpmTrim==2950) targetChanged=now[0];
         }
-        check(targetChanged>0 && port.robot.gateOpen && port.robot.targetRpm==3235,
+        check(targetChanged>0 && port.robot.gateOpen && port.robot.targetRpm==3050,
                 "Open only after sustained measured speed at the calibrated target plus trim");
         check((now[0]-targetChanged)/1e9>=BioBuzzAutoConfig.SHOOT_READY_STABLE_SECONDS-1e-9,
                 "Do not reuse stable time from the previous RPM target");
         port.robot.targetDistanceMeters=1.39;
         now[0]+=STEP_NS; shoot.run();
-        check(port.robot.targetRpm==3235 && Math.abs(port.robot.flywheel.targetRpm-3135)<1e-8,
+        check(port.robot.targetRpm==3050 && Math.abs(port.robot.flywheel.targetRpm-2950)<1e-8,
                 "Distance-frame jitter cannot change the qualified RPM target during a stationary burst");
         map.motors.get("shooter").velocity=ticks(2400);
         now[0]+=STEP_NS; shoot.run();
-        check(port.robot.gateOpen && port.diagnostics().contains("feed-start RPM 3135/3135")
+        check(port.robot.gateOpen && port.diagnostics().contains("feed-start RPM 2950/2950")
                         && port.diagnostics().contains("min burst RPM 2400"),
                 "Keep the gate open during feeding and report starting speed versus load-induced speed loss");
         port.stopOutputs();
@@ -371,7 +385,7 @@ public final class MechanismIsolationRegression {
         now[0]+=9_500_000_000L; mechanisms.update(); volley.done();
         check(!port.robot.gateOpen && map.motors.get("intake").power==0,
                 "A stalled flywheel (0 RPM) is never force-fed and gets its spin-up allowance without consuming feed time");
-        map.motors.get("shooter").velocity=ticks(3235);
+        map.motors.get("shooter").velocity=ticks(3050);
         mechanisms.update(); volley.done();
         qualifySpeed(port,now,()->{ mechanisms.update(); volley.done(); });
         check(port.robot.gateOpen && map.motors.get("intake").power==-Robot.INTAKE_POWER
@@ -395,8 +409,8 @@ public final class MechanismIsolationRegression {
         MapFixture map=new MapFixture();
         long[] now={1_000_000_000L};
         BioBuzzAutoMechanisms.RobotHardware port=shootingPort(map,()->now[0]);
-        // Low battery: the flywheel holds 120 RPM under its 3235 target, outside the +/-65 band.
-        map.motors.get("shooter").velocity=ticks(3115);
+        // Low battery: the flywheel holds 120 RPM under its 3050 target, outside the +/-65 band.
+        map.motors.get("shooter").velocity=ticks(2930);
         long began=now[0];
         port.control(BioBuzzAutoMechanisms.Kind.SHOOT);
         long opened=openGate(port,now,()->port.control(BioBuzzAutoMechanisms.Kind.SHOOT));
@@ -495,7 +509,7 @@ public final class MechanismIsolationRegression {
         double in=-Robot.INTAKE_POWER, tx=-Robot.TRANSMISSION_INDEX_POWER;
         check(map.motors.get("intake").power==in && map.motors.get("transmission").power==0 && !port.robot.gateOpen,
                 "With no command, the always-on intake runs only the roller; the transmission stays off");
-        map.motors.get("shooter").velocity=ticks(3235);
+        map.motors.get("shooter").velocity=ticks(3050);
         com.pedropathing.ivy.Command volley=mechanisms.command(
                 BioBuzzAutoMechanisms.Action.shootFor(4,BioBuzzAutoConfig.SHOOT_BURST_SECONDS,BioBuzzAutoConfig.SHOOT_SPINUP_TIMEOUT_S),
                 ()->now[0],reason->{throw new AssertionError(reason);});
@@ -552,7 +566,7 @@ public final class MechanismIsolationRegression {
         volley.start();
         tick.run();
         check(!port.robot.gateOpen,"Armed continuous feeding does not skip volley 2's normal spin-up gate");
-        map.motors.get("shooter").velocity=ticks(3235);
+        map.motors.get("shooter").velocity=ticks(3050);
         openGate(port,now,tick);
         double volleyTarget=port.robot.targetRpm+port.robot.rpmTrim;
         qualifySpeed(port,now,tick);
@@ -595,7 +609,7 @@ public final class MechanismIsolationRegression {
         check(map.gatePositions.isEmpty(),"Idle after INIT sends no extra gate command");
         mechanisms.keepShooterReady(true);
         mechanisms.update();
-        check(port.robot.shooterOn && Math.abs(port.robot.flywheel.targetRpm-3235)<1e-8 && map.motors.get("shooter").power>0,
+        check(port.robot.shooterOn && Math.abs(port.robot.flywheel.targetRpm-3050)<1e-8 && map.motors.get("shooter").power>0,
                 "Ready mode spins the flywheel at the calibrated table RPM between commands");
         check(!port.robot.gateOpen && map.motors.get("intake").power==0 && map.motors.get("transmission").power==0,
                 "Ready mode never opens the gate or feeds");
@@ -607,7 +621,7 @@ public final class MechanismIsolationRegression {
         mechanisms.manualIntake(false);
         check(map.motors.get("intake").power==0 && !shooterTrace.subList(before,shooterTrace.size()).contains("setPower:0.0"),
                 "Stopping intake does not shut the flywheel down");
-        map.motors.get("shooter").velocity=ticks(3235);
+        map.motors.get("shooter").velocity=ticks(3050);
         com.pedropathing.ivy.Command volley=mechanisms.command(
                 BioBuzzAutoMechanisms.Action.shootFor(4,BioBuzzAutoConfig.SHOOT_BURST_SECONDS,BioBuzzAutoConfig.SHOOT_SPINUP_TIMEOUT_S),
                 ()->now[0],reason->{throw new AssertionError(reason);});

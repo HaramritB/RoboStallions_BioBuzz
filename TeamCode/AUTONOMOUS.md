@@ -207,7 +207,7 @@ single continuous burst using the same manual feeder motor control:
   abort-on-failure behavior.
 
 The shooter uses the same measured distance/RPM interpolation and tuned PIDF as TeleOp:
-the 2026-12-04 table, **1.43 m -> 3025 RPM ... 1.58 m -> 3100 ... 1.95 m -> 3235** (12 points, see SHOOTER_TUNING.md). Interpolate between
+the 2026-12-22 table, **1.41 m -> 2960 RPM ... 1.55 m -> 3000 ... 1.70 m -> 3050** (7 points, see SHOOTER_TUNING.md). Interpolate between
 points and clamp beyond the measured endpoints, as in Robot.rpmForDistance. Auto uses its
 stricter 50-RPM stable-speed qualification; TeleOp's existing 100-RPM readiness tolerance is
 unchanged. Auto looks up the table with the **median of the last five fresh tag distances**,

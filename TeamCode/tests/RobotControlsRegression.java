@@ -236,7 +236,7 @@ public final class RobotControlsRegression {
         c.mode = FlywheelController.Mode.PIDF;
         near(c.update(0, 3200, 3200, p, f, 0.05), ff3200 + 0.05, "kS adds a constant power");
         near(c.update(0, 0, 3200, p, f, 0.05), 0, "No target: no power");
-        near(c.update(0, 3200, 3600, p, f, 0), 0, "Far above target the output never goes negative (no reverse braking)");
+        near(c.update(0, 3200, 3900, p, f, 0), 0, "Far above target the output never goes negative (no reverse braking)");
 
         // Feedforward fit from the Shooter Motor Check sweep.
         double[] powers = {0.35, 0.42, 0.49, 0.56, 0.63};
@@ -435,8 +435,8 @@ public final class RobotControlsRegression {
                 "Red must stay above the manufacturer's OFF boundary");
         indicatorRobot.led = null;
         indicatorRobot.updateLed();
-        for (double[] point : new double[][]{{1.43, 3025}, {1.53, 3080}, {1.58, 3100}, {1.66, 3155}, {1.95, 3235},
-                {1.455, 3042.5}, {1.605, 3117.5}, {1.775, 3175}, {0.5, 3025}, {3.0, 3235}}) {
+        for (double[] point : new double[][]{{1.41, 2960}, {1.45, 2970}, {1.49, 2980}, {1.55, 3000}, {1.59, 3010},
+                {1.65, 3030}, {1.70, 3050}, {1.43, 2965}, {1.52, 2990}, {1.675, 3040}, {0.5, 2960}, {3.0, 3050}}) {
             near(Robot.rpmForDistance(point[0]), point[1], "Distance calibration/interpolation/clamp");
         }
         for (double invalid : new double[]{Double.NaN, Double.POSITIVE_INFINITY,
@@ -453,7 +453,7 @@ public final class RobotControlsRegression {
         distanceRobot.targetFresh = true;
         distanceRobot.targetDistanceMeters = 1.95;
         distanceRobot.updateShooter(distanceRobot.distanceBasedShooterRpm());
-        near(distanceRobot.targetRpm, 3235, "TeleOp uses distance even with an open gate and colored ball");
+        near(distanceRobot.targetRpm, 3050, "TeleOp uses distance even with an open gate and colored ball");
         near(distanceShooter.power, 1.0,
                 "Gate open and the flywheel far below target: the feeding controller drives full power");
         check(distanceRobot.shooterFeedBoost && distanceRobot.shooterSoftwareControl, "Feeding boost is active");
@@ -520,7 +520,7 @@ public final class RobotControlsRegression {
                 "No-argument shooting also uses the distance table rather than old color presets");
         double[] presets = Robot.shooterCalibrationRpms();
         presets[0] = 9999;
-        near(Robot.rpmForDistance(1.39), 3025, "Changing a test preset copy cannot corrupt the shared table");
+        near(Robot.rpmForDistance(1.39), 2960, "Changing a test preset copy cannot corrupt the shared table");
         System.out.println("Passed " + checks + " gate/robot control regression checks.");
     }
 }

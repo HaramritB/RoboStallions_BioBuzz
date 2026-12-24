@@ -589,8 +589,8 @@ public final class V2Regression {
         near(v2.robot.shooterHubF, v2.appliedF, 1e-9, "The controller uses the same voltage-compensated F");
         near(v2.robot.batteryVolts, 12.0, 0, "...and the battery reading (kS compensation)");
         near(v2.robot.shooterHubP, Robot.V2_TELEOP_SHOOTER_P, 0, "...and the same P");
-        near(Robot.SHOOTER_P, 320, 0, "AutoPath shooter P (team-tuned 2026-12-03 for the heavier flywheel)");
-        near(Robot.SHOOTER_F, 11.9598, 0, "AutoPath shooter F (team-tuned 2026-12-03 for the heavier flywheel)");
+        near(Robot.SHOOTER_P, 180, 0, "AutoPath shooter P (team value, committed 2026-12-22)");
+        near(Robot.SHOOTER_F, 13.6014, 0, "AutoPath shooter F (team value, committed 2026-12-22)");
         v2.robot.shooterOn = true;
         v2.robot.targetRpm = 3200;
         v2.robot.rpmTrim = 0;
@@ -605,7 +605,7 @@ public final class V2Regression {
         measuredRpm[0] = 3225.1;
         check(!v2.atSpeed(), "An error larger than 25 RPM is outside the window");
         // The encoder reads in 42.9 RPM steps: every table target must have a reading inside the window.
-        for (double target : new double[]{3215, 3220, 3226, 3227.5, 3235}) {
+        for (double target : new double[]{2960, 2970, 2980, 3000, 3010, 3030, 3050, 3215}) {
             double below = Math.floor(target / Robot.SHOOTER_RPM_STEP) * Robot.SHOOTER_RPM_STEP;
             check(Math.min(target - below, below + Robot.SHOOTER_RPM_STEP - target)
                     <= BioBuzzTeleOpV2.SHOOTER_READY_TOLERANCE_RPM, "READY is reachable at " + target + " RPM");
@@ -631,7 +631,7 @@ public final class V2Regression {
         v2.robot.shooterOn = false;
         check(!v2.atSpeed(), "A disabled shooter never reports at speed");
         check(!v2.robot.feedShouldWait(), "A disabled shooter never holds the feed");
-        for (double[] point : new double[][]{{1.43,3025},{1.58,3100},{1.95,3235},{1.605,3117.5}}) {
+        for (double[] point : new double[][]{{1.41,2960},{1.55,3000},{1.95,3050},{1.52,2990}}) {
             v2.shotDistanceM = point[0];
             measuredRpm[0] = point[1];
             v2.runShooter(true, 0, Double.NaN);
@@ -641,7 +641,7 @@ public final class V2Regression {
                     "...which holds the motor at the feedforward once at speed");
         }
         v2.runShooter(true, 1, Double.NaN);
-        near(v2.commandedRpm(), 3118.5, 1e-8, "Fine calibration trim still adds to the new table");
+        near(v2.commandedRpm(), 2991, 1e-8, "Fine calibration trim still adds to the new table");
         v2.shotDistanceM = 1.39;
         v2.runShooter(true, 0, 3235);
         near(v2.commandedRpm(), 3235, 0, "Calibration/burst RPM latch still overrides live distance");

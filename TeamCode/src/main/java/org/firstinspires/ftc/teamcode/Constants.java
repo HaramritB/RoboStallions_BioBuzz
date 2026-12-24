@@ -22,9 +22,10 @@ public class Constants {
         c.frontRightName.set("frontright");
         c.backLeftName.set("backleft");
         c.backRightName.set("backright");
-        c.frontLeftDirection.set(DcMotorSimple.Direction.FORWARD);
+        // Left side REVERSE since 2026-12-22, to match TeleOp: Robot.drive negates its left powers, Pedro does not.
+        c.frontLeftDirection.set(DcMotorSimple.Direction.REVERSE);
         c.frontRightDirection.set(DcMotorSimple.Direction.FORWARD);
-        c.backLeftDirection.set(DcMotorSimple.Direction.FORWARD);
+        c.backLeftDirection.set(DcMotorSimple.Direction.REVERSE);
         c.backRightDirection.set(DcMotorSimple.Direction.FORWARD);
     });
 

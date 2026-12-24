@@ -102,8 +102,8 @@ public final class FlywheelTuningRegression {
         check(t.mode() == FlywheelController.Mode.HYBRID, "The tuner starts in the competition (HYBRID) mode");
         t.press(g -> g.left_stick_button = true);
         double[] speeds = FlywheelTuning.TEST_RPMS;
-        check(java.util.Arrays.equals(speeds, new double[]{3025, 3060, 3080, 3100, 3135, 3155, 3175, 3195, 3225, 3235, 3300}),
-                "Test speeds: every distinct table RPM (2026-12-04 calibration) plus 3300: " + java.util.Arrays.toString(speeds));
+        check(java.util.Arrays.equals(speeds, new double[]{2960, 2970, 2980, 3000, 3010, 3030, 3050, 3300}),
+                "Test speeds: every distinct table RPM (2026-12-22 calibration) plus 3300: " + java.util.Arrays.toString(speeds));
         near(t.value("targetRpm"), speeds[0], "First target is the lowest table RPM");
         near(t.wheel.power, 1.0, "From rest the software controller spins up at full power (no hub velocity command)");
         for (int i = 1; i < speeds.length; i++) {

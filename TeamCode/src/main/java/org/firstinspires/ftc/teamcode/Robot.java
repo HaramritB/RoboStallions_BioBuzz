@@ -93,13 +93,10 @@ public class Robot {
     public static final double SHOOTER_KS = 0.0;
 
     public static final double TELEOP_DEFAULT_RPM = 3215.0;
-    // Team calibration 2026-12-04 (heavier flywheel, P 320 / F 11.96). 1.43-1.66 m measured with the
-    // Limelight distance, 1.70-1.95 m with the odometry fallback distance (same telemetry "Shot distance").
-    // 1.53 m was written down as 3800; 3080 assumed (between 3060 at 1.48 and 3100 at 1.58).
-    private static final double[] SHOOTER_DISTANCE_METERS =
-            {1.43, 1.48, 1.53, 1.58, 1.63, 1.66, 1.70, 1.75, 1.80, 1.85, 1.90, 1.95};
-    private static final double[] SHOOTER_DISTANCE_RPM =
-            {3025, 3060, 3080, 3100, 3135, 3155, 3155, 3175, 3175, 3195, 3225, 3235};
+    // Team calibration 2026-12-22 (two-motor shooter). Replaces the 2026-12-04 table, which ran
+    // 60-120 RPM faster at the same distances. Not measured beyond 1.70 m: it stays at 3050 there.
+    private static final double[] SHOOTER_DISTANCE_METERS = {1.41, 1.45, 1.49, 1.55, 1.59, 1.65, 1.70};
+    private static final double[] SHOOTER_DISTANCE_RPM = {2960, 2970, 2980, 3000, 3010, 3030, 3050};
     // Legacy color API uses the calibrated fallback; competition shots are distance-based.
     public static final double RPM_YELLOW = TELEOP_DEFAULT_RPM;
     public static final double RPM_RED = TELEOP_DEFAULT_RPM;

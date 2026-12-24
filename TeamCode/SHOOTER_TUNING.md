@@ -65,29 +65,24 @@ Current V2 TeleOp trial: **P=180, I=D=0, reference F=12.71 at 13.3 V** (P was 90
 OpModes and AutoPath keep `SHOOTER_P` / `SHOOTER_F`. **Flywheel Tuning + Burst Logger** starts from
 the same reference F, so its results go straight back into those two constants.
 
-The latest calibrated distance table (team, 2026-12-04, heavier flywheel, P 320 / F 11.96) is:
+The latest calibrated distance table (team, 2026-12-22, two-motor shooter) is:
 
-| Shot distance (m) | Base RPM | Measured with |
-| --- | --- | --- |
-| 1.43 | 3025 | Limelight |
-| 1.48 | 3060 | Limelight |
-| 1.53 | 3080 | Limelight (written down as 3800; 3080 assumed, between its neighbours) |
-| 1.58 | 3100 | Limelight |
-| 1.63 | 3135 | Limelight |
-| 1.66 | 3155 | Limelight |
-| 1.70 | 3155 | odometry |
-| 1.75 | 3175 | odometry |
-| 1.80 | 3175 | odometry |
-| 1.85 | 3195 | odometry |
-| 1.90 | 3225 | odometry |
-| 1.95 | 3235 | odometry |
+| Shot distance (m) | Base RPM |
+| --- | --- |
+| 1.41 | 2960 |
+| 1.45 | 2970 |
+| 1.49 | 2980 |
+| 1.55 | 3000 |
+| 1.59 | 3010 |
+| 1.65 | 3030 |
+| 1.70 | 3050 |
 
-Below 1.43 m the table clamps at 3025, beyond 1.95 m at 3235. "Odometry" rows used the odometry
-fallback distance, which is converted to the same camera-distance measure, so both kinds share one table.
+It replaces the 2026-12-04 table (1.43 m -> 3025 ... 1.95 m -> 3235), which ran 60-120 RPM faster at the
+same distances. Below 1.41 m the table clamps at 2960, beyond 1.70 m at 3050: longer shots are not measured yet.
 The no-distance default (`TELEOP_DEFAULT_RPM`) stays 3215.
 
 The tuner cycles every distinct table speed, then 3300 as headroom:
-**3025 -> 3060 -> 3080 -> 3100 -> 3135 -> 3155 -> 3175 -> 3195 -> 3225 -> 3235 -> 3300 -> 3025**.
+**2960 -> 2970 -> 2980 -> 3000 -> 3010 -> 3030 -> 3050 -> 3300 -> 2960**.
 
 ## Where the logs are
 
@@ -178,15 +173,15 @@ Goal: find the lowest P that keeps ball 4 launching about as fast as ball 1. Tak
 
 1. Select **Flywheel Tuning + Burst Logger** (Testing group), INIT, START.
 2. Check telemetry: **P / reference F = 0 / 12.71**, **Battery** shows a real voltage.
-3. Click the **left stick**: flywheel spins to **3215**. Wait 3 seconds.
+3. Click the **left stick**: flywheel spins to **2960**, the lowest table speed. Wait 3 seconds.
 4. Watch **error**. If it averages within about **+/-50 RPM**, F is fine. Note **Velocity steps**.
-5. Press **Y** to step through 3220, 3235, 3300, waiting ~3 s at each.
+5. Press **Y** to step through the rest of the table (2970 ... 3050) and 3300, waiting ~3 s at each.
 6. Only if error is consistently one-sided at all speeds: D-pad right (too slow) or left (too fast),
    press B once for 0.01 steps when close. Write down the final reference F.
 
 ### 2. Compare P values with four-ball volleys, about 20 minutes
 
-Use **3235 RPM** (your farthest shot so far); press Y until target reads 3235.
+Use **3050 RPM** (your farthest measured shot, 1.70 m); press Y until target reads 3050.
 
 For **each volley**:
 
@@ -245,7 +240,7 @@ the OpMode restarts, and `Robot.java` is the only place gains are stored.
    in view; without tags it converts the odometry floor range with a learned tag height, so keep
    recording the camera distance.)
 6. Repeat at the three calibrated distances and your usual farther shooting spots, about every
-   **0.3-0.5 m**. Outside 1.43-1.95 m the current table clamps at 3025 / 3235 RPM until you trim it.
+   **0.3-0.5 m**. Outside 1.41-1.70 m the current table clamps at 2960 / 3050 RPM until you trim it.
 7. Add the measured points to `SHOOTER_DISTANCE_METERS` and `SHOOTER_DISTANCE_RPM` in
    `Robot.java`. Keep matching entries in ascending distance order, then rebuild/deploy.
    Exit calibration and clear RPM trim (Back or restart TeleOp), then validate between table

@@ -102,7 +102,7 @@ Use Gate Calibration to change endpoints; Robot Test cannot expand the saved tra
 ## TeleOp shooter RPM by AprilTag distance
 
 For PIDF tuning and distance calibration, use [the shooter tuning walkthrough](SHOOTER_TUNING.md).
-The tuner tests 3215, 3220, 3235 and 3300 RPM, starts from V2 TeleOp's reference F, and saves
+The tuner tests every table RPM (2960-3050) and 3300, starts from V2 TeleOp's reference F, and saves
 a per-volley summary to `/sdcard/FIRST/java/src/Datalogs/shooter_volleys.csv`.
 
 Both competition TeleOps select the base shooter RPM from the fresh, locked HIVE
@@ -110,12 +110,16 @@ AprilTag's camera-to-tag distance in meters:
 
 | Distance (m) | Base RPM |
 | --- | --- |
-| 1.39 | 3215 |
-| 1.52 | 3220 |
-| 1.62 | 3235 |
+| 1.41 | 2960 |
+| 1.45 | 2970 |
+| 1.49 | 2980 |
+| 1.55 | 3000 |
+| 1.59 | 3010 |
+| 1.65 | 3030 |
+| 1.70 | 3050 |
 
-Values between points are linearly interpolated. Closer than the table uses 3215;
-farther than the table uses 3235. A missing tag or unavailable/invalid pose immediately
+Values between points are linearly interpolated. Closer than the table uses 2960;
+farther than the table uses 3050. A missing tag or unavailable/invalid pose immediately
 uses **3215 base RPM**, even during the brief retained turret-target visibility period.
 The distance is from the camera to the locked alliance HIVE tag, matching the
 existing Limelight distance telemetry. Shooter telemetry identifies the RPM source.
